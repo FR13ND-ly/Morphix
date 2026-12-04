@@ -1,0 +1,413 @@
+# Morphix — dataset și experiment pentru L11
+
+Experimentul prezice următoarea generație în Game of Life. Datele sunt produse de
+motorul Rust al aplicației, iar modelul se antrenează separat în Python, pe CPU.
+Nu este necesar să pornești serverele, Angular sau serviciul Python de interpretare.
+
+## Fișiere
+
+| Fișier | Responsabilitate |
+| --- | --- |
+| `../backend/src/bin/export_dataset.rs` | Citește definiția Game of Life existentă, generează lumi și exportă generațiile folosind simulatorul real. |
+| `train.py` | Încarcă datele, antrenează CNN-ul, alege modelul după validare, evaluează testul și produce raportul. |
+| `predict.py` | Încarcă modelul salvat și arată predicția unei tranziții din setul de test, fără antrenare. |
+| `evaluate.py` | Compară predicția la un pas cu evoluția autonomă pe mai mulți pași și verifică dimensiuni noi. |
+| `run_experiments.py` | Repetă experimentul pentru trei seed-uri și produce un raport cu medii și deviații standard. |
+| `diffusion.py` | Învață temperaturi continue prin regresie și măsoară erorile pe un pas și pe evoluția autonomă. |
+| `test_diffusion.py` | Verifică temperaturile, normalizarea, frontiera circulară, metricile în °C și predicțiile continue. |
+| `package.py` | Creează arhiva L11 cu surse, date și rezultate și verifică fiecare fișier prin SHA-256. |
+| `export_interactions.py` | Exportă mesajele publice dintr-o singură conversație Codex, în HTML și JSON. |
+| `test_export_interactions.py` | Verifică filtrarea mesajelor, păstrarea codului lung și afișarea sigură a textelor în HTML. |
+| `test_train.py` | Verifică perechile, separarea simulărilor, datele invalide, metricile și salvarea/reîncărcarea modelului. |
+| `requirements.txt` | Versiunile bibliotecilor folosite în experiment, cu PyTorch pentru CPU. |
+
+## Rulare din rădăcina proiectului
+
+Ai nevoie de Rust și Python 3.14 pe Windows. Aceasta este configurația folosită la
+verificare. Comenzile de mai jos sunt pentru PowerShell; dacă `python` indică altă
+versiune, folosește executabilul Python 3.14 instalat pe calculator.
+
+```powershell
+python -m venv experiments/.venv
+./experiments/.venv/Scripts/python.exe -m pip install -r experiments/requirements.txt
+
+cargo run --manifest-path backend/Cargo.toml --bin export_dataset
+
+./experiments/.venv/Scripts/python.exe experiments/train.py
+```
+
+Generatorul produce `experiments/data/game-of-life.jsonl` cu setările implicite:
+
+- 200 de simulări independente, cu seed-uri 42–241;
+- grile 20 × 20, exterior fix cu celule moarte;
+- 50 de tranziții și 51 de stări pentru fiecare simulare;
+- densități inițiale 10%, 20%, 30%, 40%, 50%, distribuite ciclic pe simulări;
+- 10.000 de perechi de generații consecutive;
+- 140 de simulări pentru antrenare, 30 pentru validare și 30 pentru testare.
+
+Opțiunile sunt explicate prin `cargo run --manifest-path backend/Cargo.toml --bin
+export_dataset -- --help`. Exemplu pentru alt dataset:
+
+```powershell
+cargo run --manifest-path backend/Cargo.toml --bin export_dataset -- --output experiments/data/another-run.jsonl --simulations 100 --steps 30 --seed 1000
+./experiments/.venv/Scripts/python.exe experiments/train.py --dataset experiments/data/another-run.jsonl --output experiments/results/another-run --epochs 30
+```
+
+Fișierul dataset și directorul de rezultate trebuie să fie noi, pentru a evita
+înlocuirea accidentală a unui experiment. Pentru o nouă rulare, schimbă `--output`.
+Directorul de rezultate poate fi schimbat fără să regenerezi datasetul.
+Fișierele generate și mediul virtual sunt ignorate de Git; pentru predare, păstrează
+separat datasetul și directorul de rezultate sau regenerează-le prin aceste comenzi.
+
+## Structura datelor
+
+Formatul este JSON Lines: prima linie conține metadatele și definiția automatului;
+fiecare linie următoare conține o simulare completă:
+
+```text
+metadata: automat, dimensiuni, seed inițial, pași, distribuții, numărul de simulări pe set
+simulation: simulation_id, seed, split, initial_density, generations
+```
+
+`generations` este o listă de matrice cu valori 0 (mort) și 1 (viu). Loaderul formează
+`X = generations[:-1]` și `Y = generations[1:]`. Astfel, nicio pereche nu traversează
+granița dintre simulări și nu salvăm de două ori aceeași stare intermediară.
+
+Separarea se face prin amestecarea reproductibilă a ID-urilor simulărilor, nu a
+perechilor individuale. Toate generațiile unei simulări rămân în același set.
+Seed-urile sunt distincte între seturi. Numărul simulărilor de antrenare și validare
+este rotunjit în jos la 70%, respectiv 15%; restul intră în test.
+
+## Ce învață modelul
+
+Intrarea are forma `[batch, 1, rows, columns]`. CNN-ul are trei convoluții:
+
+```text
+Grila curentă
+    → Conv 3×3, 32 canale → ReLU
+    → Conv 1×1, 32 canale → ReLU
+    → Conv 1×1, 1 canal
+    → probabilitatea ca fiecare celulă să fie vie la pasul următor
+```
+
+Convoluția 3×3 vede celula și cei opt vecini; padding-ul cu zero corespunde
+exteriorului mort din definiția automatului. Celelalte două straturi combină
+informația locală. Regulile Game of Life nu sunt scrise în rețea și nu sunt apelate
+la predicție. Modelul are 1.409 parametri antrenabili.
+
+La antrenare se folosesc logits și `BCEWithLogitsLoss`; un logit >= 0 înseamnă o
+predicție de celulă vie. Setările implicite sunt Adam, learning rate 0.003, batch
+64, 30 de epoci și seed 42. Checkpoint-ul este ales după cel mai mic loss de
+validare, apoi se evaluează setul de test. Testul nu alege epoca sau pragul.
+
+## Ce obții
+
+În `experiments/results/game-of-life/`:
+
+| Fișier | Conținut |
+| --- | --- |
+| `report.md` | Raport cu datele, metoda, rezultatele, comparațiile și limitele experimentului. |
+| `dataset-summary.json` | Numărul de exemple, proporția celulelor vii și perechile cu/fără schimbări. |
+| `metrics.json` | Acuratețe pe celule, precision/recall/F1 pentru celule vii, grile complet corecte și matricea de confuzie. |
+| `history.csv` | Loss de antrenare/validare și performanța de validare pentru fiecare epocă. |
+| `training.png` | Graficul evoluției antrenării. |
+| `predictions.png` | Intrare, rezultat Rust, predicție și erori pentru simulări nevăzute. |
+| `model.pt` | Parametrii celui mai bun model, setările și metadatele datasetului. |
+
+Comparăm CNN-ul cu două metode simple: grila rămâne neschimbată, respectiv toate
+celulele devin moarte. Acuratețea singură poate ascunde greșeli când predomină
+celulele moarte, de aceea raportăm și F1, plus rezultatele pe perechile în care
+starea corectă se schimbă. Cele patru exemple vizuale sunt selectate după ordine
+și schimbarea stării, fără a folosi calitatea predicției.
+
+Raportul include SHA-256 al datasetului, versiunile bibliotecilor și setările.
+Seed-urile și operațiile deterministe ajută reproducerea pe același mediu CPU;
+rezultatele identice nu sunt garantate între versiuni sau platforme diferite.
+
+## Verificare
+
+```powershell
+cargo test --manifest-path backend/Cargo.toml --bin export_dataset
+./experiments/.venv/Scripts/python.exe -m unittest discover -s experiments -v
+```
+
+## Evaluare extinsă: 50 de pași, dimensiuni noi, trei seed-uri
+
+După generarea datasetului inițial, o singură comandă pregătește seria:
+
+```powershell
+./experiments/.venv/Scripts/python.exe experiments/run_experiments.py
+```
+
+Scriptul face următoarele:
+
+1. Verifică datasetul 20 × 20 și pregătește prin generatorul Rust două dataseturi
+   suplimentare: 10 × 10 cu seed-uri 10.000–10.199 și 40 × 40 cu seed-uri
+   20.000–20.199. Fiecare conține 200 de simulări a câte 50 de tranziții. Numai
+   cele 30 de simulări de test din fiecare sunt folosite la evaluare.
+2. Antrenează aceeași rețea pe datasetul 20 × 20 pentru seed-urile 42, 123 și 2026.
+   Distribuția datelor, split-urile, cele 30 de epoci și ceilalți parametri rămân
+   identici. Seed-ul schimbă inițializarea parametrilor și ordinea batch-urilor.
+3. Refolosește rularea inițială pentru seed 42 dacă hash-ul datasetului și toate
+   setările coincid. Acest lucru este indicat explicit în raport. În lipsa unei
+   rulări compatibile, o antrenează din nou într-un director nou.
+4. Evaluează fiecare model pe toate cele trei dimensiuni, atât la un pas, cât și
+   autonom pe 50 de pași. Pentru dimensiunile noi nu se face reantrenare.
+5. Salvează mediile și deviațiile standard între cele trei antrenări, metricile
+   fiecărui pas și prima eroare observată în fiecare simulare.
+
+Diferența dintre cele două evaluări este:
+
+```text
+Un pas:  generația Rust t → NN → predicția pentru t+1
+
+Autonom: lumea inițială → NN → predicția 1 → NN → predicția 2 → … → predicția 50
+```
+
+În varianta autonomă, grilele prezise sunt binare, cu același prag folosit la
+evaluarea inițială. Generațiile Rust nu sunt date rețelei după pasul inițial.
+Ele sunt folosite numai pentru măsurarea erorilor.
+
+Rezultatele sunt în `results/extended/`:
+
+| Fișier/director | Ce arată |
+| --- | --- |
+| `report.md` | Protocolul, cele trei antrenări, rezultate medie ± deviație standard și limitele experimentului. |
+| `summary.json` | Toate metricile, setările și proveniența checkpoint-urilor. |
+| `comparison.png` | Acuratețea pe fiecare pas, pentru trei seed-uri și trei dimensiuni. |
+| `seed-123/`, `seed-2026/` | Modelele, antrenarea și rapoartele rulărilor noi. |
+| `evaluations/seed-N/SIZE/metrics.json` | Predicția la un pas, evoluția autonomă, prima eroare și simulările complet corecte. |
+| `evaluations/seed-N/SIZE/steps.csv` | Metricile pentru fiecare pas. |
+| `evaluations/seed-N/SIZE/rollout.png` | Acuratețea, F1 și proporția grilelor complet corecte în timp. |
+| `evaluations/seed-N/SIZE/rollout-example.png` | Evoluția Rust, NN și erorile primei simulări de test, la pașii 0, 1, 5, 10, 25 și 50. |
+
+Media și deviația standard sunt calculate între seed-urile de antrenare; nu sunt
+intervale de încredere și nu garantează comportamentul oricărui model. Configurații
+identice pot apărea natural în rulări diferite. Separarea pe simulări nu elimină
+acest lucru. Interpretăm împreună acuratețea, F1 și grilele complet corecte.
+
+Pentru repetarea întregii serii, alege un director nou:
+
+```powershell
+./experiments/.venv/Scripts/python.exe experiments/run_experiments.py --output experiments/results/extended-again
+```
+
+Pentru evaluarea unui singur checkpoint, fără antrenare:
+
+```powershell
+./experiments/.venv/Scripts/python.exe experiments/evaluate.py --checkpoint experiments/results/game-of-life/model.pt --dataset experiments/data/game-of-life-40x40.jsonl --output experiments/results/rollout-40x40 --steps 50
+```
+
+`evaluate.py` verifică păstrarea aceluiași automat și a aceleiași frontiere. Pentru
+dataseturi noi refuză seed-uri care se suprapun cu datasetul original. `--steps`
+trebuie să fie disponibil în generațiile salvate. Dataseturile pentru dimensiuni
+noi sunt verificate înainte de refolosire. Pentru o serie cu alte setări poți
+alege un alt `--data-dir`; fișierele existente nu sunt suprascrise.
+
+Seria extinsă a fost executată cu setările implicite: 90 de simulări de test
+(30 pentru fiecare dimensiune), evaluate de fiecare dintre cele trei modele.
+În total, cele 270 de traiectorii autonome au produs 13.500 de generații fără
+celule greșite. Acuratețea și F1, inclusiv la pasul 50, au fost 1.0 pentru toate
+modelele și dimensiunile; deviația standard între cele trei seed-uri a fost 0.
+Acesta este rezultatul cazurilor evaluate pentru Game of Life.
+
+Raportul acestei serii este în [results/extended/report.md](results/extended/report.md).
+Setul Python conține 28 de teste care au trecut, inclusiv verificarea că evoluția
+autonomă folosește predicțiile precedente și că datele pentru dimensiuni noi
+au seed-uri separate.
+
+## Al doilea experiment: difuzie cu valori continue
+
+Game of Life este o problemă de clasificare binară. În difuzie, intrarea și ținta
+sunt matrice de temperaturi reale, între 0 și 100 °C. Folosim definiția existentă
+`backend/examples/diffusion.json`: fiecare celulă preia media dintre propria
+temperatură și temperaturile celor patru vecini, cu frontieră circulară.
+
+Din rădăcina proiectului:
+
+```powershell
+cargo run --manifest-path backend/Cargo.toml --bin export_dataset -- --automaton diffusion --seed 30000
+./experiments/.venv/Scripts/python.exe experiments/diffusion.py
+```
+
+Generatorul păstrează implicit Game of Life. Cu `--automaton diffusion` produce
+`data/diffusion.jsonl`: 200 de simulări 20 × 20, câte 50 de tranziții, cu aceeași
+separare 70% / 15% / 15% pe simulări. Inițializările alternează între temperaturi
+uniform aleatorii 0–100 și puncte calde pe fundal rece: 90% celule la 0, 10% cu
+temperaturi aleatorii 50–100. Valorile sunt produse de simulator și salvate ca
+numere reale. Seed-urile acestei rulări sunt 30.000–30.199.
+
+Modelul are un singur strat convoluțional circular 3×3, fără bias: numai nouă
+coeficienți antrenabili. Alegerea corespunde regulii liniare. Nu setăm coeficienții
+la valorile corecte; rețeaua îi învață din generațiile Rust. Nu aplicăm praguri,
+rotunjiri sau limitarea artificială a temperaturilor prezise.
+
+Antrenăm 30 de epoci cu seed 42, Adam și MSE. Împărțim temperaturile la 100 pentru
+antrenare, apoi raportăm MAE/RMSE/eroarea maximă în °C și MSE în °C². Learning rate
+pornește de la 0.01 și scade de zece ori la fiecare 10 epoci. Cel mai bun model
+este ales numai după loss-ul de validare.
+
+Raportul compară rețeaua cu păstrarea grilei și cu temperatura medie a intrării.
+Separă prima tranziție de restul datelor, deoarece difuzia netezește generațiile
+târzii. Evaluăm și 50 de pași autonomi, deriva temperaturii medii și eventuale
+valori prezise în afara intervalului fizic.
+
+În `results/diffusion/` se salvează `model.pt`, `metrics.json`, `history.csv`,
+`steps.csv`, `report.md`, `training-and-rollout.png` și `heatmaps.png`.
+Acest experiment este separat de cele trei antrenări Game of Life și folosește
+o singură antrenare. Pentru repetare, alege un alt `--output`.
+
+Temperatura este o proprietate suplimentară a celulei: generatorul numără atât
+starea, cât și proprietatea în bugetul de istoric. De exemplu, 40 × 40 cu 50 de
+tranziții depășește bugetul existent; 20 × 20 cu 50 de tranziții se încadrează.
+
+Documentație: [MSELoss](https://docs.pytorch.org/docs/2.15/generated/torch.nn.MSELoss.html),
+[Conv2d și padding circular](https://docs.pytorch.org/docs/2.15/generated/torch.nn.Conv2d.html).
+
+Rularea inițială a ales checkpoint-ul din epoca 8. Pe test, MAE la un pas a fost
+aproximativ 0,0000008 °C; după 50 de pași autonomi, MAE a fost 0,0000022 °C.
+Pentru comparație, păstrarea lumii inițiale a avut MAE de 18,13 °C la pasul 50,
+iar predicția temperaturii medii a avut MAE de 0,79 °C. Nu au apărut temperaturi
+prezise în afara intervalului 0–100 °C. Rezultatele acestei rulări și kernelul
+învățat sunt în [results/diffusion/report.md](results/diffusion/report.md).
+
+## Demonstrație cu modelul salvat
+
+După antrenare, din rădăcina proiectului:
+
+```powershell
+./experiments/.venv/Scripts/python.exe experiments/predict.py
+```
+
+Comanda încarcă `results/game-of-life/model.pt` și prezice generația următoare
+pentru prima simulare din setul de test. Folosește doar grila curentă ca intrare;
+generația corectă din dataset este folosită după predicție, pentru comparație.
+
+Deschide `experiments/results/demo/prediction.png`. Cele patru panouri arată
+grila curentă, rezultatul Rust, predicția rețelei și diferențele. În
+`prediction.json` sunt salvate aceleași grile, probabilitățile, seed-ul,
+generația, checkpoint-ul folosit și metricile.
+
+Poți schimba exemplul sau generația:
+
+```powershell
+./experiments/.venv/Scripts/python.exe experiments/predict.py --simulation-id 8 --generation 10
+```
+
+ID-ul 8 face parte din test în datasetul implicit. Generațiile de intrare sunt
+0–49, iar predicțiile sunt pentru generațiile 1–50. Pentru alt dataset, alege
+un ID cu `split: "test"` din fișierul JSONL. Scriptul refuză simulările din
+antrenare sau validare, generațiile inexistente și metadatele diferite de cele
+din checkpoint. Opțiunile `--checkpoint`, `--dataset` și `--output` permit
+alegerea altei rulări.
+
+La repetare se înlocuiesc doar `prediction.png` și `prediction.json` din directorul
+demo ales. Pentru a păstra mai multe comparații, schimbă `--output`.
+
+Fluxul demonstrației:
+
+```text
+model.pt → rețeaua cu parametrii învățați
+                         ↑
+dataset, generația t → predicție pentru t+1
+                         ↓
+            comparație cu t+1 produs de Rust
+                         ↓
+                 imagine + metrici
+```
+
+## Pachet pentru predarea L11
+
+Pachetul de predare se construiește din rădăcina proiectului, după rularea experimentelor:
+
+```powershell
+./experiments/.venv/Scripts/python.exe experiments/package.py
+```
+
+Arhiva `experiments/deliverables/morphix-l11.zip` include sursele backendului Rust,
+inclusiv migrarea necesară compilării, sursele experimentelor Python, cele patru
+dataseturi, modelele, rapoartele și imaginile. La extragere, începe cu
+`morphix-l11/README-L11.txt`. Nu trebuie pornite serverele sau interfața pentru L11.
+
+Pachetul conține un manifest cu SHA-256 pentru fiecare fișier. Scriptul verifică
+potrivirea dataseturilor cu rapoartele și recitește arhiva pentru verificarea
+conținutului. Mediul virtual, cache-ul, baza de date și configurațiile locale nu
+sunt incluse. Arhiva și datele generate sunt ignorate de Git, dar există pe disc.
+
+Conversațiile cu asistenții sunt cerute separat de proiect. Pentru o conversație
+Codex al cărei fișier local JSONL îl cunoști, poți crea exportul astfel:
+
+```powershell
+./experiments/.venv/Scripts/python.exe experiments/export_interactions.py --session "C:/path/to/rollout-conversation.jsonl"
+```
+
+Se salvează `experiments/interactions/conversation.html` și `conversation.json`.
+Scriptul citește numai conversația indicată și exportă mesajele utilizatorului,
+răspunsurile publice ale asistentului și imaginile atașate care sunt disponibile.
+Păstrează integral textele, inclusiv codul lung și sintaxa Markdown. HTML-ul se
+poate deschide offline și tratează codul ca text, fără a-l executa.
+
+Exportul este un instantaneu până la momentul salvării. Conversația poate continua;
+repetarea comenzii actualizează cele două fișiere. Metadatele arată numărul de
+mesaje și momentul exportului. Sunt preluate numai evenimentele publice de mesaj,
+fără rezultatele instrumentelor sau alte date interne ale sesiunii.
+
+Formatul citit este cel verificat pentru această conversație locală Codex.
+Alte conversații sau alți asistenți se exportă separat. Exporturile sunt ignorate
+de Git, dar sunt incluse explicit în pachet prin `--interactions`:
+
+```powershell
+./experiments/.venv/Scripts/python.exe experiments/package.py --output experiments/deliverables/morphix-l11-with-interactions.zip --interactions experiments/interactions/conversation.html experiments/interactions/conversation.json
+```
+
+Poți furniza mai multe fișiere după `--interactions`. Pentru a reconstrui un pachet
+fără a înlocui unul existent, alege un alt `--output`.
+
+## Ce poți prezenta la L11
+
+1. Cum sunt generate etichetele de simulatorul Rust și cum este împărțit datasetul.
+2. O pereche de generații și ce trebuie să prezică rețeaua.
+3. Arhitectura mică, graficul antrenării și epoca aleasă prin validare.
+4. Rezultatele pe test, comparațiile cu metodele simple și exemple de predicții.
+5. Raportul extins: predicții pe 50 de pași, dimensiuni noi și consistența între
+   trei antrenări. Limitele includ un singur automat și configurații repetate
+   posibile între simulări.
+
+Pentru o demonstrație de aproximativ cinci minute:
+
+- **Primul minut:** explici că Rust produce generațiile corecte, iar rețeaua învață
+  relația dintre două generații consecutive. Arăți o matrice cu valori 0 și 1.
+- **Al doilea minut:** prezinți cele 200 de simulări și împărțirea pe simulări
+  întregi. Generațiile vecine ale aceleiași rulări nu ajung în seturi diferite.
+- **Al treilea minut:** explici că fereastra 3×3 vede celula și vecinii, apoi arăți
+  graficul loss-ului și alegerea epocii după validare.
+- **Al patrulea minut:** rulezi `predict.py`, deschizi imaginea și compari cele
+  patru panouri. Apoi arăți evoluția autonomă din raportul extins, în care modelul
+  folosește exclusiv propriile stări după generația inițială.
+- **Ultimul minut:** arăți comparațiile cu cele două metode simple din raport,
+  explici de ce urmărim și F1 și precizezi limitele experimentului.
+
+Interpretarea limbajului natural și analiza stabilizării/ciclurilor rămân module
+separate. Acest experiment acoperă datasetul de generații și experimentul NN din L11.
+
+## Rezultatul rulării inițiale
+
+Cu datasetul și setările implicite, modelul ales la epoca 30 a prezis corect toate
+cele 1.500 de grile de test (600.000 de celule), cu F1 pentru celule vii de 1.0000.
+În test, 1.357 de perechi își schimbă starea; și pe acest subset predicțiile au fost
+corecte. Antrenarea și evaluarea au durat aproximativ 33 de secunde pe CPU în mediul
+folosit. Aceste rezultate descriu această rulare, fără o garanție pentru alte date.
+
+| Metodă | Acuratețe pe celule | F1 celule vii | Grile complet corecte |
+| --- | ---: | ---: | ---: |
+| CNN | 100.00% | 1.0000 | 100.00% |
+| Grilă neschimbată | 90.11% | 0.6122 | 9.53% |
+| Toate celulele moarte | 87.52% | 0.0000 | 3.20% |
+
+Raportul și graficele acestei rulări sunt în `results/game-of-life/`.
+Datasetul are SHA-256 `8ebff6b8e906c8b4ede5bbb991f21c78b7aec03242a567e2b1c6b1dfa3a53b82`.
+
+Documentație: [Conv2d](https://docs.pytorch.org/docs/stable/generated/torch.nn.Conv2d.html),
+[BCEWithLogitsLoss](https://docs.pytorch.org/docs/stable/generated/torch.nn.BCEWithLogitsLoss.html),
+[reproductibilitate](https://docs.pytorch.org/docs/stable/notes/randomness.html),
+[instalare PyTorch](https://docs.pytorch.org/get-started/locally/).

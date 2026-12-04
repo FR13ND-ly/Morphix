@@ -89,7 +89,7 @@ impl ObjectType {
 }
 
 impl PropertyDefinition {
-    fn validate_value(&self, value: f64) -> Result<(), &'static str> {
+    pub(crate) fn validate_value(&self, value: f64) -> Result<(), &'static str> {
         if !value.is_finite() {
             return Err("value must be finite");
         }

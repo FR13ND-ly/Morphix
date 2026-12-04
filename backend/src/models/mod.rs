@@ -3,6 +3,7 @@ pub mod agent;
 pub mod automaton;
 pub mod condition;
 pub mod expression;
+pub mod interpretation;
 pub mod neighborhood;
 pub mod object_type;
 pub mod position;

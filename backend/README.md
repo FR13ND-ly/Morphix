@@ -1,5 +1,10 @@
 # Backend morphix
 
+Pentru L11, [experimentele NN](../experiments/README.md) folosesc direct motorul
+Rust și `world_initializer` pentru generarea datelor. Comanda
+`cargo run --bin export_dataset` exportă Game of Life sau difuzie; serverul
+continuă să pornească prin `cargo run`.
+
 Din directorul `backend`, pornește serverul cu `cargo run`. Adresa implicită este
 `http://127.0.0.1:3000`; configurația se citește din variabilele de mediu și `.env`.
 

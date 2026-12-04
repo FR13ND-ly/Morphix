@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     action::Action, automaton::AutomatonDefinition, condition::Condition, expression::Expression,
-    world::World,
+    interpretation::Initialization, world::World,
 };
 
 const MAX_GENERATIONS: usize = 1_000;
@@ -12,6 +12,18 @@ const MAX_NEIGHBORS: usize = 32;
 const MAX_RULE_NODES: usize = 512;
 const MAX_RULE_DEPTH: usize = 16;
 const MAX_PROPERTY_NAME_BYTES: usize = 64;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SimulationPreparationRequest {
+    pub automaton: AutomatonDefinition,
+    pub initialization: Initialization,
+    pub rows: usize,
+    pub columns: usize,
+    pub seed: u64,
+    #[serde(default = "default_save_history")]
+    pub save_history: bool,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -136,26 +148,11 @@ impl SimulationRequest {
             ));
         }
 
-        if self.automaton.rules.len() > MAX_RULES {
-            return Err(format!("At most {MAX_RULES} rules may be defined"));
-        }
-
-        if self.automaton.neighborhood.offsets.len() > MAX_NEIGHBORS {
-            return Err(format!(
-                "At most {MAX_NEIGHBORS} neighborhood offsets may be defined"
-            ));
-        }
+        validate_automaton_limits(&self.automaton)?;
 
         let mut max_properties = 0;
         for object_type in &self.automaton.object_types {
             max_properties = max_properties.max(object_type.properties.len());
-            for name in object_type.properties.keys() {
-                if name.len() > MAX_PROPERTY_NAME_BYTES {
-                    return Err(format!(
-                        "Property names may use at most {MAX_PROPERTY_NAME_BYTES} bytes"
-                    ));
-                }
-            }
         }
 
         // A state and each of its possible properties count as one history unit.
@@ -174,50 +171,72 @@ impl SimulationRequest {
             ));
         }
 
-        let mut remaining_nodes = MAX_RULE_NODES;
-        for rule in &self.automaton.rules {
-            check_condition(&rule.condition, 0, &mut remaining_nodes)?;
-            check_expression(&rule.probability, 0, &mut remaining_nodes)?;
-            for action in &rule.actions {
-                check_node(0, &mut remaining_nodes)?;
-                match action {
-                    Action::SetProperty { value, .. }
-                    | Action::SetCellProperty { value, .. }
-                    | Action::AddNeighborProperty { value, .. } => {
-                        check_expression(value, 0, &mut remaining_nodes)?;
-                    }
-                    Action::Move {
-                        row_offset,
-                        col_offset,
-                    } => {
-                        check_expression(row_offset, 0, &mut remaining_nodes)?;
-                        check_expression(col_offset, 0, &mut remaining_nodes)?;
-                    }
-                    Action::SpawnAgent {
-                        row_offset,
-                        col_offset,
-                        properties,
-                        ..
-                    } => {
-                        check_expression(row_offset, 0, &mut remaining_nodes)?;
-                        check_expression(col_offset, 0, &mut remaining_nodes)?;
-                        for expression in properties.values() {
-                            check_expression(expression, 0, &mut remaining_nodes)?;
-                        }
-                    }
-                    Action::SetType { .. }
-                    | Action::RemoveNeighborAgent { .. }
-                    | Action::MoveToFreeNeighbor { .. }
-                    | Action::MoveToFreeCell { .. }
-                    | Action::MoveToRemovedNeighbor {}
-                    | Action::SetCellType { .. }
-                    | Action::RemoveAgent {} => {}
-                }
-            }
-        }
-
         Ok(())
     }
+}
+
+pub(crate) fn validate_automaton_limits(automaton: &AutomatonDefinition) -> Result<(), String> {
+    if automaton.rules.len() > MAX_RULES {
+        return Err(format!("At most {MAX_RULES} rules may be defined"));
+    }
+    if automaton.neighborhood.offsets.len() > MAX_NEIGHBORS {
+        return Err(format!(
+            "At most {MAX_NEIGHBORS} neighborhood offsets may be defined"
+        ));
+    }
+    for object_type in &automaton.object_types {
+        for name in object_type.properties.keys() {
+            if name.len() > MAX_PROPERTY_NAME_BYTES {
+                return Err(format!(
+                    "Property names may use at most {MAX_PROPERTY_NAME_BYTES} bytes"
+                ));
+            }
+        }
+    }
+
+    let mut remaining_nodes = MAX_RULE_NODES;
+    for rule in &automaton.rules {
+        check_condition(&rule.condition, 0, &mut remaining_nodes)?;
+        check_expression(&rule.probability, 0, &mut remaining_nodes)?;
+        for action in &rule.actions {
+            check_node(0, &mut remaining_nodes)?;
+            match action {
+                Action::SetProperty { value, .. }
+                | Action::SetCellProperty { value, .. }
+                | Action::AddNeighborProperty { value, .. } => {
+                    check_expression(value, 0, &mut remaining_nodes)?;
+                }
+                Action::Move {
+                    row_offset,
+                    col_offset,
+                } => {
+                    check_expression(row_offset, 0, &mut remaining_nodes)?;
+                    check_expression(col_offset, 0, &mut remaining_nodes)?;
+                }
+                Action::SpawnAgent {
+                    row_offset,
+                    col_offset,
+                    properties,
+                    ..
+                } => {
+                    check_expression(row_offset, 0, &mut remaining_nodes)?;
+                    check_expression(col_offset, 0, &mut remaining_nodes)?;
+                    for expression in properties.values() {
+                        check_expression(expression, 0, &mut remaining_nodes)?;
+                    }
+                }
+                Action::SetType { .. }
+                | Action::RemoveNeighborAgent { .. }
+                | Action::MoveToFreeNeighbor { .. }
+                | Action::MoveToFreeCell { .. }
+                | Action::MoveToRemovedNeighbor {}
+                | Action::SetCellType { .. }
+                | Action::RemoveAgent {} => {}
+            }
+        }
+    }
+
+    Ok(())
 }
 
 fn default_save_history() -> bool {
