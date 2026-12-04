@@ -11,7 +11,7 @@ use axum::{
 };
 use backend::{
     api,
-    config::{db, state::AppState},
+    config::db,
     models::{
         action::{Action, NeighborSelection},
         object_type::PropertyDefinition,
@@ -61,7 +61,7 @@ async fn call(
     body: Option<&Value>,
 ) -> (StatusCode, Value) {
     let response = api::router()
-        .with_state(AppState { db: pool.clone() })
+        .with_state(common::app_state(pool.clone()))
         .oneshot(
             Request::builder()
                 .method(method)

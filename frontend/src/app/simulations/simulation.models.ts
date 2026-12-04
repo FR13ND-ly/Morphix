@@ -32,6 +32,28 @@ export interface World {
   agents: Agent[];
 }
 
+export interface PropertyRange {
+  min: number;
+  max: number;
+}
+
+export interface CellInitialization {
+  type_id: number;
+  weight: number;
+  properties?: Record<string, PropertyRange>;
+}
+
+export interface AgentInitialization {
+  type_id: number;
+  count: number;
+  cell_type?: number | null;
+  properties?: Record<string, PropertyRange>;
+}
+
+export type Initialization =
+  | { kind: 'random'; cells: CellInitialization[]; agents: AgentInitialization[] }
+  | { kind: 'fixed'; world: World };
+
 export interface InitialPropertySettings {
   name: string;
   definition: PropertyDefinition;
@@ -109,6 +131,29 @@ export interface AutomatonDefinition {
   neighborhood: { offsets: Offset[] };
   boundary: Boundary;
   rules: Rule[];
+}
+
+export interface InterpretationRequest {
+  description: string;
+}
+
+export type InterpretationResponse =
+  | {
+      status: 'ready';
+      summary: string;
+      automaton: AutomatonDefinition;
+      initialization: Initialization;
+    }
+  | { status: 'needs_clarification'; questions: string[] }
+  | { status: 'unsupported'; message: string };
+
+export interface SimulationPreparationRequest {
+  automaton: AutomatonDefinition;
+  initialization: Initialization;
+  rows: number;
+  columns: number;
+  seed: number;
+  save_history?: boolean;
 }
 
 export interface SimulationRequest {

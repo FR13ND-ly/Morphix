@@ -1,10 +1,11 @@
 import { Injectable } from '@angular/core';
 import {
-  Agent,
+  AgentInitialization,
+  CellInitialization,
+  Initialization,
   InitialTypeSettings,
-  ObjectState,
+  PropertyRange,
   SimulationRequest,
-  World,
 } from './simulation.models';
 
 @Injectable({ providedIn: 'root' })
@@ -40,12 +41,10 @@ export class WorldInitializer {
     });
   }
 
-  generate(request: SimulationRequest, settings: InitialTypeSettings[], seed: number): World {
-    const rows = request.initial_world.cells.length;
-    const columns = request.initial_world.cells[0].length;
-    const capacity = rows * columns;
+  plan(settings: InitialTypeSettings[]): Initialization {
+    const cells: CellInitialization[] = [];
+    const agents: AgentInitialization[] = [];
     let weightSum = 0;
-    let agentCount = 0;
     for (const type of settings) {
       const weight = type.cell_weight;
       const count = type.agent_count;
@@ -58,8 +57,8 @@ export class WorldInitializer {
         );
       }
       weightSum += weight;
-      agentCount += count;
       if (weight === 0 && count === 0) continue;
+      const ranges: [string, PropertyRange][] = [];
       for (const property of type.properties) {
         const { minimum, maximum, definition } = property;
         if (
@@ -85,95 +84,21 @@ export class WorldInitializer {
             `„${type.name}.${property.name}” necesită un interval de întregi reprezentabili exact.`,
           );
         }
+        ranges.push([property.name, { min: minimum, max: maximum }]);
       }
-    }
-    if (weightSum <= 0)
-      throw new Error('Cel puțin un tip de celulă trebuie să aibă pondere mai mare decât zero.');
-    if (agentCount > capacity)
-      throw new Error(
-        'Numărul total al agenților depășește numărul celulelor. Mărește grila sau redu numărul agenților.',
-      );
-    const maxProperties = Math.max(
-      0,
-      ...request.automaton.object_types.map((type) => Object.keys(type.properties).length),
-    );
-    if ((capacity + agentCount) * (maxProperties + 1) > 100000) {
-      throw new Error('Lumea generată depășește limita de dimensiune a simulatorului.');
-    }
-
-    let randomState = (seed >>> 0) ^ Math.floor(seed / 4294967296);
-    const random = () => {
-      randomState = (Math.imul(1664525, randomState) + 1013904223) >>> 0;
-      return randomState / 4294967296;
-    };
-    const state = (type: InitialTypeSettings): ObjectState => ({
-      type_id: type.type_id,
-      properties: Object.fromEntries(
-        type.properties.map((property) => {
-          const minimum = property.minimum!;
-          const maximum = property.maximum!;
-          let value = minimum;
-          if (minimum !== maximum) {
-            const fraction = random();
-            value = property.definition.integer_only
-              ? minimum + Math.floor(fraction * (maximum - minimum + 1))
-              : minimum * (1 - fraction) + maximum * fraction;
-          }
-          return [property.name, value];
-        }),
-      ),
-    });
-    const cellTypes = settings.filter((type) => (type.cell_weight ?? 0) > 0);
-    const cells = Array.from({ length: rows }, () =>
-      Array.from({ length: columns }, () => {
-        let choice = random() * weightSum;
-        let selected = cellTypes[cellTypes.length - 1];
-        for (const type of cellTypes) {
-          choice -= type.cell_weight!;
-          if (choice < 0) {
-            selected = type;
-            break;
-          }
+      const properties = Object.fromEntries(ranges);
+      if (weight > 0) cells.push({ type_id: type.type_id, weight, properties });
+      if (count > 0) {
+        const terrain = type.agent_cell_type;
+        if (terrain !== null && !settings.some((candidate) => candidate.type_id === terrain)) {
+          throw new Error(`Tipul de teren pentru agenții „${type.name}” nu este definit.`);
         }
-        return state(selected);
-      }),
-    );
-
-    let available = Array.from({ length: capacity }, (_, index) => index);
-    for (let index = available.length - 1; index > 0; index--) {
-      const other = Math.floor(random() * (index + 1));
-      [available[index], available[other]] = [available[other], available[index]];
-    }
-    const agents: Agent[] = [];
-    // Place constrained agents first, so unrestricted agents do not take their terrain.
-    const agentTypes = settings
-      .filter((type) => (type.agent_count ?? 0) > 0)
-      .sort(
-        (left, right) =>
-          Number(left.agent_cell_type === null) - Number(right.agent_cell_type === null),
-      );
-    for (const type of agentTypes) {
-      const count = type.agent_count!;
-      const eligible = available.filter(
-        (index) =>
-          type.agent_cell_type === null ||
-          cells[Math.floor(index / columns)][index % columns].type_id === type.agent_cell_type,
-      );
-      if (eligible.length < count) {
-        throw new Error(
-          `Nu sunt suficiente celule permise pentru agenții „${type.name}”. Ajustează ponderile, numărul agenților sau terenul permis.`,
-        );
+        agents.push({ type_id: type.type_id, count, cell_type: terrain, properties });
       }
-      const occupied = new Set(eligible.slice(0, count));
-      for (const index of occupied) {
-        agents.push({
-          id: agents.length + 1,
-          position: { row: Math.floor(index / columns), col: index % columns },
-          state: state(type),
-        });
-      }
-      available = available.filter((index) => !occupied.has(index));
     }
-    return { cells, agents };
+    if (weightSum <= 0) {
+      throw new Error('Cel puțin un tip de celulă trebuie să aibă pondere mai mare decât zero.');
+    }
+    return { kind: 'random', cells, agents };
   }
 }

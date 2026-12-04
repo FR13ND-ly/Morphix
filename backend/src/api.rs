@@ -10,17 +10,25 @@ use axum::{
 
 use crate::{
     config::state::AppState,
-    models::simulation::{
-        ErrorResponse, SimulationGeneration, SimulationListQuery, SimulationListResponse,
-        SimulationRequest, SimulationResponse, SimulationStepRequest, SimulationValidationResponse,
-        StoredSimulation,
+    interpretation_client::InterpretationError,
+    models::{
+        interpretation::{InterpretationRequest, InterpretationResponse},
+        simulation::{
+            ErrorResponse, SimulationGeneration, SimulationListQuery, SimulationListResponse,
+            SimulationPreparationRequest, SimulationRequest, SimulationResponse,
+            SimulationStepRequest, SimulationValidationResponse, StoredSimulation,
+        },
     },
-    simulation_store, simulator,
+    simulation_store, simulator, world_initializer,
 };
+
+const MAX_REQUEST_BODY_BYTES: usize = 256 * 1024;
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route("/automata/interpret", post(interpret_automaton))
         .route("/simulations", get(list_simulations))
+        .route("/simulations/prepare", post(prepare_simulation))
         .route("/simulations/validate", post(validate_simulation))
         .route("/simulations/run", post(run_simulation))
         .route("/simulations/examples/{name}", get(get_example))
@@ -33,7 +41,40 @@ pub fn router() -> Router<AppState> {
             "/simulations/{id}/generations/{generation}",
             get(get_generation),
         )
-        .layer(DefaultBodyLimit::max(256 * 1024))
+        .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES))
+}
+
+async fn interpret_automaton(
+    State(state): State<AppState>,
+    payload: Result<Json<InterpretationRequest>, JsonRejection>,
+) -> Result<Json<InterpretationResponse>, (StatusCode, Json<ErrorResponse>)> {
+    let Json(request) =
+        payload.map_err(|error| error_response(error.status(), error.body_text()))?;
+    request
+        .validate()
+        .map_err(|error| error_response(StatusCode::UNPROCESSABLE_ENTITY, error))?;
+    let result = state
+        .interpreter
+        .interpret(&request)
+        .await
+        .map_err(|error| {
+            let (status, message) = match error {
+                InterpretationError::Unavailable => (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "Interpretation service is unavailable",
+                ),
+                InterpretationError::TimedOut => (
+                    StatusCode::GATEWAY_TIMEOUT,
+                    "Interpretation service timed out",
+                ),
+                InterpretationError::InvalidResponse => (
+                    StatusCode::BAD_GATEWAY,
+                    "Interpretation service returned an invalid response",
+                ),
+            };
+            error_response(status, message.to_owned())
+        })?;
+    Ok(Json(result))
 }
 
 async fn list_simulations(
@@ -75,6 +116,55 @@ async fn get_example(
         )
     })?;
     Ok(Json(request))
+}
+
+async fn prepare_simulation(
+    payload: Result<Json<SimulationPreparationRequest>, JsonRejection>,
+) -> Result<Json<SimulationRequest>, (StatusCode, Json<ErrorResponse>)> {
+    let Json(request) =
+        payload.map_err(|error| error_response(error.status(), error.body_text()))?;
+
+    let prepared = tokio::task::spawn_blocking(move || {
+        let initial_world = world_initializer::generate(
+            &request.automaton,
+            &request.initialization,
+            request.rows,
+            request.columns,
+            request.seed,
+        )
+        .map_err(|error| error_response(StatusCode::UNPROCESSABLE_ENTITY, error))?;
+        let prepared = SimulationRequest {
+            automaton: request.automaton,
+            initial_world,
+            generations: 0,
+            seed: request.seed,
+            save_history: request.save_history,
+        };
+        let encoded = serde_json::to_vec(&prepared).map_err(|_| {
+            error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Prepared simulation could not be serialized".to_owned(),
+            )
+        })?;
+        if encoded.len() > MAX_REQUEST_BODY_BYTES {
+            return Err(error_response(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!(
+                    "Prepared simulation exceeds the {MAX_REQUEST_BODY_BYTES}-byte request limit. Reduce the grid size, agent count, or properties."
+                ),
+            ));
+        }
+        Ok(prepared)
+    })
+    .await
+    .map_err(|_| {
+        error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Preparation worker could not complete".to_owned(),
+        )
+    })?;
+
+    prepared.map(Json)
 }
 
 async fn validate_simulation(

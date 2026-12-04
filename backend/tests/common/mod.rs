@@ -2,6 +2,17 @@
 
 use serde_json::{Value, json};
 
+pub fn app_state(db: sqlx::SqlitePool) -> backend::config::state::AppState {
+    backend::config::state::AppState {
+        db,
+        interpreter: backend::interpretation_client::InterpretationClient::new(
+            "http://127.0.0.1:1/interpret",
+            std::time::Duration::from_secs(1),
+        )
+        .unwrap(),
+    }
+}
+
 fn plain(type_id: u8) -> Value {
     json!({"type_id": type_id, "properties": {}})
 }

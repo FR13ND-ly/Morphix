@@ -2,9 +2,12 @@ import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http'
 import { inject, Injectable } from '@angular/core';
 import { defer, map } from 'rxjs';
 import {
+  InterpretationRequest,
+  InterpretationResponse,
   SimulationGeneration,
   SimulationListQuery,
   SimulationListResponse,
+  SimulationPreparationRequest,
   SimulationRequest,
   SimulationResponse,
   SimulationValidationResponse,
@@ -18,6 +21,27 @@ import {
 export class SimulationsApi {
   private readonly http = inject(HttpClient);
   private readonly url = '/api/simulations';
+
+  interpret(request: InterpretationRequest) {
+    return this.http.post<InterpretationResponse>('/api/automata/interpret', request).pipe(
+      map((response) => {
+        if (response.status === 'ready') {
+          if (response.initialization.kind === 'fixed') {
+            checkWorldIntegers(response.initialization.world);
+          } else {
+            for (const group of response.initialization.agents) {
+              if (!Number.isSafeInteger(group.count) || group.count < 0) {
+                throw new Error(
+                  'Numărul agenților din interpretare nu poate fi reprezentat exact.',
+                );
+              }
+            }
+          }
+        }
+        return response;
+      }),
+    );
+  }
 
   list(query: Partial<SimulationListQuery> = {}) {
     const params = new HttpParams({
@@ -75,6 +99,21 @@ export class SimulationsApi {
 
   delete(id: number) {
     return this.http.delete<void>(`${this.url}/${id}`);
+  }
+
+  prepare(request: SimulationPreparationRequest) {
+    return defer(() => {
+      checkInteger(request.seed);
+      if (request.initialization.kind === 'fixed') {
+        checkWorldIntegers(request.initialization.world);
+      }
+      return this.http.post<SimulationRequest>(`${this.url}/prepare`, request);
+    }).pipe(
+      map((prepared) => {
+        checkRequestIntegers(prepared);
+        return prepared;
+      }),
+    );
   }
 
   validate(request: SimulationRequest) {

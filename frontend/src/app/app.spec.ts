@@ -35,7 +35,7 @@ describe('App', () => {
     expect(router.url).toBe('/simulations/new');
     expect(fixture.nativeElement.querySelector('select#example')).toBeTruthy();
     expect(fixture.nativeElement.querySelector('input[type="file"]')).toBeNull();
-    expect(fixture.nativeElement.querySelector('textarea')).toBeNull();
+    expect(fixture.nativeElement.querySelector('textarea#description')).not.toBeNull();
 
     const back = firstValueFrom(
       router.events.pipe(

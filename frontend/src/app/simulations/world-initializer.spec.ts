@@ -59,54 +59,64 @@ describe('WorldInitializer', () => {
     expect(settings[2].properties[0].maximum).toBe(5);
   });
 
-  it('generates variable counts from the seed rather than permuting the original cells', () => {
+  it('builds initialization instructions without changing the source or sharing editable ranges', () => {
     const source = request();
     const snapshot = structuredClone(source);
     const settings = service.settings(source);
-    settings[2].agent_count = 0;
-    const worlds = [1, 2, 3, 42, 123].map((seed) => service.generate(source, settings, seed));
-    const counts = worlds.map(
-      (world) => world.cells.flat().filter((cell) => cell.type_id === 20).length,
-    );
-    expect(new Set(counts).size).toBeGreaterThan(1);
-    expect(worlds[3]).toEqual(service.generate(source, settings, 42));
+    const initialization = service.plan(settings);
+    expect(initialization).toEqual({
+      kind: 'random',
+      cells: [
+        { type_id: 10, weight: 85, properties: {} },
+        { type_id: 20, weight: 15, properties: {} },
+      ],
+      agents: [
+        { type_id: 30, count: 1, cell_type: 10, properties: { energy: { min: 5, max: 5 } } },
+      ],
+    });
+    settings[2].properties[0].minimum = 9;
+    expect(initialization).toMatchObject({
+      agents: [{ properties: { energy: { min: 5, max: 5 } } }],
+    });
     expect(source).toEqual(snapshot);
-    expect(worlds.every((world) => world.agents.length === 0)).toBe(true);
   });
 
-  it('normalizes relative weights and respects zero and full probability', () => {
-    const source = request();
-    const settings = service.settings(source);
-    settings[2].agent_count = 0;
+  it('preserves relative weights and omits inactive cell and agent groups', () => {
+    const settings = service.settings(request());
     settings[0].cell_weight = 7;
     settings[1].cell_weight = 3;
-    const first = service.generate(source, settings, 42);
-    settings[0].cell_weight = 70;
-    settings[1].cell_weight = 30;
-    expect(service.generate(source, settings, 42)).toEqual(first);
+    settings[2].agent_count = 0;
+    settings[2].properties[0].minimum = null;
+    expect(service.plan(settings)).toEqual({
+      kind: 'random',
+      cells: [
+        { type_id: 10, weight: 7, properties: {} },
+        { type_id: 20, weight: 3, properties: {} },
+      ],
+      agents: [],
+    });
     settings[0].cell_weight = 0;
     settings[1].cell_weight = 100;
-    expect(
-      service
-        .generate(source, settings, 42)
-        .cells.flat()
-        .every((cell) => cell.type_id === 20),
-    ).toBe(true);
+    expect(service.plan(settings)).toEqual({
+      kind: 'random',
+      cells: [{ type_id: 20, weight: 100, properties: {} }],
+      agents: [],
+    });
   });
 
-  it('creates declared types absent from the example using their property defaults', () => {
+  it('offers unused declared types with their default property values', () => {
     const source = request();
     source.initial_world.agents = [];
     const settings = service.settings(source);
     settings.forEach((type) => (type.cell_weight = type.type_id === 30 ? 100 : 0));
-    const world = service.generate(source, settings, 42);
-    expect(
-      world.cells.flat().every((cell) => cell.type_id === 30 && cell.properties['energy'] === 8),
-    ).toBe(true);
-    expect(world.cells[0][0].properties).not.toBe(world.cells[0][1].properties);
+    expect(service.plan(settings)).toEqual({
+      kind: 'random',
+      cells: [{ type_id: 30, weight: 100, properties: { energy: { min: 8, max: 8 } } }],
+      agents: [],
+    });
   });
 
-  it('samples decimal and integer properties within their configured bounds', () => {
+  it('converts decimal and integer property bounds without generating their values', () => {
     const source = request();
     source.automaton.object_types[0].properties = {
       heat: { default_value: 0, min_value: -100, max_value: 100, integer_only: false },
@@ -118,74 +128,80 @@ describe('WorldInitializer', () => {
       }),
     );
     const settings = service.settings(source);
-    settings[0].cell_weight = 100;
-    settings[1].cell_weight = 0;
-    settings[2].agent_count = 0;
     settings[0].properties[0].minimum = -2.5;
     settings[0].properties[0].maximum = 3.5;
     settings[0].properties[1].minimum = -3;
     settings[0].properties[1].maximum = 3;
-    const world = service.generate(source, settings, 42);
-    for (const cell of world.cells.flat()) {
-      expect(cell.properties['heat']).toBeGreaterThanOrEqual(-2.5);
-      expect(cell.properties['heat']).toBeLessThanOrEqual(3.5);
-      expect(Number.isInteger(cell.properties['grains'])).toBe(true);
-      expect(Math.abs(cell.properties['grains'])).toBeLessThanOrEqual(3);
-    }
-    expect(world.cells.flat().some((cell) => !Number.isInteger(cell.properties['heat']))).toBe(
-      true,
-    );
+    expect(service.plan(settings)).toMatchObject({
+      cells: [
+        { type_id: 10, properties: { heat: { min: -2.5, max: 3.5 }, grains: { min: -3, max: 3 } } },
+        {},
+      ],
+    });
     settings[0].properties[0].minimum = 1.25;
     settings[0].properties[0].maximum = 1.25;
-    expect(service.generate(source, settings, 42).cells[0][0].properties['heat']).toBe(1.25);
+    expect(service.plan(settings)).toMatchObject({
+      cells: [{ properties: { heat: { min: 1.25, max: 1.25 } } }, {}],
+    });
   });
 
-  it('generates requested agent counts with unique positions, IDs and permitted terrain', () => {
-    const source = request();
-    const settings = service.settings(source);
-    settings[0].cell_weight = 100;
-    settings[1].cell_weight = 0;
+  it('describes agent counts and terrain without allocating positions or IDs', () => {
+    const settings = service.settings(request());
     settings[1].agent_count = 2;
     settings[2].agent_count = 3;
-    const world = service.generate(source, settings, 42);
-    expect(world.agents.length).toBe(5);
-    expect(world.agents.filter((agent) => agent.state.type_id === 30).length).toBe(3);
-    expect(new Set(world.agents.map((agent) => agent.id)).size).toBe(5);
-    expect(
-      new Set(world.agents.map((agent) => `${agent.position.row},${agent.position.col}`)).size,
-    ).toBe(5);
-    expect(
-      world.agents.every(
-        (agent) => world.cells[agent.position.row][agent.position.col].type_id === 10,
-      ),
-    ).toBe(true);
-    expect(service.generate(source, settings, 42)).toEqual(world);
+    expect(service.plan(settings)).toMatchObject({
+      agents: [
+        { type_id: 20, count: 2, cell_type: null, properties: {} },
+        { type_id: 30, count: 3, cell_type: 10, properties: { energy: { min: 5, max: 5 } } },
+      ],
+    });
   });
 
-  it('rejects impossible placement and invalid probabilities, counts or ranges', () => {
+  it('preserves arbitrary property names when serializing the initialization plan', () => {
     const source = request();
-    let settings = service.settings(source);
-    settings[0].cell_weight = 0;
-    settings[1].cell_weight = 100;
-    expect(() => service.generate(source, settings, 42)).toThrow('Nu sunt suficiente');
-    settings = service.settings(source);
+    source.automaton.object_types[2].properties = Object.fromEntries([
+      ['__proto__', { default_value: 8, min_value: 0, max_value: 100, integer_only: true }],
+    ]);
+    source.initial_world.agents[0].state.properties = Object.fromEntries([['__proto__', 5]]);
+    const settings = service.settings(source);
+    settings[2].properties[0].maximum = 9;
+    const serialized = JSON.parse(JSON.stringify(service.plan(settings)));
+    expect(Object.hasOwn(serialized.agents[0].properties, '__proto__')).toBe(true);
+    expect(serialized.agents[0].properties['__proto__']).toEqual({ min: 5, max: 9 });
+  });
+
+  it('rejects invalid weights, counts, terrain and property ranges before sending them', () => {
+    let settings = service.settings(request());
     settings.forEach((type) => (type.cell_weight = 0));
-    expect(() => service.generate(source, settings, 42)).toThrow('Cel puțin un tip');
-    settings[0].cell_weight = -1;
-    expect(() => service.generate(source, settings, 42)).toThrow('Ponderea');
-    settings = service.settings(source);
-    settings[2].agent_count = 0.5;
-    expect(() => service.generate(source, settings, 42)).toThrow('întreg');
-    settings[2].agent_count = 21;
-    expect(() => service.generate(source, settings, 42)).toThrow('depășește numărul celulelor');
-    settings = service.settings(source);
-    settings[2].properties[0].minimum = 8;
-    settings[2].properties[0].maximum = 3;
-    expect(() => service.generate(source, settings, 42)).toThrow('Interval invalid');
-    settings[2].properties[0].minimum = -1;
-    settings[2].properties[0].maximum = 3;
-    expect(() => service.generate(source, settings, 42)).toThrow('Interval invalid');
+    expect(() => service.plan(settings)).toThrow('Cel puțin un tip');
+    for (const weight of [-1, 101, null, NaN, Infinity]) {
+      settings = service.settings(request());
+      settings[0].cell_weight = weight;
+      expect(() => service.plan(settings)).toThrow('Ponderea');
+    }
+    for (const count of [-1, 0.5, null, NaN, Number.MAX_SAFE_INTEGER + 1]) {
+      settings = service.settings(request());
+      settings[2].agent_count = count;
+      expect(() => service.plan(settings)).toThrow('întreg');
+    }
+    for (const [minimum, maximum] of [
+      [8, 3],
+      [-1, 3],
+      [0, 101],
+      [NaN, 3],
+      [0, Infinity],
+      [null, 3],
+    ]) {
+      settings = service.settings(request());
+      settings[2].properties[0].minimum = minimum;
+      settings[2].properties[0].maximum = maximum;
+      expect(() => service.plan(settings)).toThrow('Interval invalid');
+    }
+    settings = service.settings(request());
     settings[2].properties[0].minimum = 0.5;
-    expect(() => service.generate(source, settings, 42)).toThrow('întregi');
+    expect(() => service.plan(settings)).toThrow('întregi');
+    settings = service.settings(request());
+    settings[2].agent_cell_type = 99;
+    expect(() => service.plan(settings)).toThrow('Tipul de teren');
   });
 });

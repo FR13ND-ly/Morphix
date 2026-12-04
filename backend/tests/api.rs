@@ -4,10 +4,7 @@ use axum::{
     body::{Body, to_bytes},
     http::{Request, StatusCode},
 };
-use backend::{
-    api,
-    config::{db, state::AppState},
-};
+use backend::{api, config::db};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -66,7 +63,7 @@ async fn send(body: String, content_type: &str) -> (StatusCode, Value) {
 async fn send_to(path: &str, body: String, content_type: &str) -> (StatusCode, Value) {
     let pool = db::connect("sqlite::memory:").await.unwrap();
     let response = api::router()
-        .with_state(AppState { db: pool.clone() })
+        .with_state(common::app_state(pool.clone()))
         .oneshot(
             Request::post(path)
                 .header("content-type", content_type)
@@ -96,6 +93,297 @@ async fn validate(request: &Value) -> (StatusCode, Value) {
         "application/json",
     )
     .await
+}
+
+fn preparation_request() -> Value {
+    json!({
+        "automaton": life_request()["automaton"],
+        "initialization": {
+            "kind": "random",
+            "cells": [{"type_id": 0, "weight": 7}, {"type_id": 1, "weight": 3}],
+            "agents": []
+        },
+        "rows": 10,
+        "columns": 12,
+        "seed": 42
+    })
+}
+
+async fn prepare(request: &Value) -> (StatusCode, Value) {
+    send_to(
+        "/simulations/prepare",
+        request.to_string(),
+        "application/json",
+    )
+    .await
+}
+
+async fn post_on(app: &axum::Router, path: &str, body: &Value) -> (StatusCode, Value) {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post(path)
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    assert_eq!(response.headers()["content-type"], "application/json");
+    let bytes = to_bytes(response.into_body(), 2 * 1024 * 1024)
+        .await
+        .unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap())
+}
+
+#[tokio::test]
+async fn prepares_reproducible_zero_generation_requests_with_the_full_seed() {
+    let mut request = preparation_request();
+    request["seed"] = json!(u64::MAX);
+    let (status, first) = prepare(&request).await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    let (status, second) = prepare(&request).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first, second);
+    assert_eq!(first["generations"], 0);
+    assert_eq!(first["seed"], request["seed"]);
+    assert_eq!(first["save_history"], true);
+    assert!(first.get("id").is_none());
+    assert!(first.get("initialization").is_none());
+    let typed: backend::models::simulation::SimulationRequest =
+        serde_json::from_value(first.clone()).unwrap();
+    assert_eq!(
+        (typed.initial_world.height(), typed.initial_world.width()),
+        (10, 12)
+    );
+    typed.validate_limits().unwrap();
+    typed
+        .automaton
+        .validate_world(&typed.initial_world)
+        .unwrap();
+
+    request["seed"] = json!(42);
+    let (status, changed) = prepare(&request).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_ne!(first["initial_world"], changed["initial_world"]);
+}
+
+#[tokio::test]
+async fn preparation_preserves_fixed_worlds_agent_ids_and_history_preferences() {
+    for source in [
+        include_str!("../examples/game-of-life.json"),
+        include_str!("../examples/forest-fire.json"),
+        include_str!("../examples/diffusion.json"),
+        include_str!("../examples/artificial-ecosystem.json"),
+    ] {
+        let original: backend::models::simulation::SimulationRequest =
+            serde_json::from_str(source).unwrap();
+        let request = json!({
+            "automaton": original.automaton,
+            "initialization": {"kind": "fixed", "world": original.initial_world},
+            "rows": original.initial_world.height(),
+            "columns": original.initial_world.width(),
+            "seed": original.seed,
+            "save_history": false
+        });
+        let (status, prepared) = prepare(&request).await;
+        assert_eq!(status, StatusCode::OK, "{prepared}");
+        assert_eq!(
+            prepared["initial_world"],
+            request["initialization"]["world"]
+        );
+        assert_eq!(prepared["automaton"], request["automaton"]);
+        assert_eq!(prepared["save_history"], false);
+        assert_eq!(prepared["generations"], 0);
+    }
+    let original = common::moving_agents();
+    let request = json!({
+        "automaton": original["automaton"],
+        "initialization": {"kind": "fixed", "world": original["initial_world"]},
+        "rows": 1, "columns": 5, "seed": 42
+    });
+    let (status, prepared) = prepare(&request).await;
+    assert_eq!(status, StatusCode::OK, "{prepared}");
+    assert_eq!(prepared["initial_world"]["agents"][0]["id"], 7);
+    assert_eq!(prepared["initial_world"]["agents"][1]["id"], 8);
+}
+
+#[tokio::test]
+async fn prepared_requests_validate_run_and_continue_and_only_run_creates_storage() {
+    let pool = db::connect("sqlite::memory:").await.unwrap();
+    let app = api::router().with_state(common::app_state(pool.clone()));
+    let (status, prepared) = post_on(&app, "/simulations/prepare", &preparation_request()).await;
+    assert_eq!(status, StatusCode::OK, "{prepared}");
+    for table in [
+        "simulations",
+        "simulation_generations",
+        "simulation_checkpoints",
+    ] {
+        let count: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 0, "{table}");
+    }
+    let (status, validation) = post_on(&app, "/simulations/validate", &prepared).await;
+    assert_eq!(status, StatusCode::OK, "{validation}");
+    assert_eq!(validation, json!({"valid": true}));
+    let (status, result) = post_on(&app, "/simulations/run", &prepared).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["history"].as_array().unwrap().len(), 1);
+    assert_eq!(result["history"][0]["generation"], 0);
+    assert_eq!(result["history"][0]["world"], prepared["initial_world"]);
+    let id = result["id"].as_i64().unwrap();
+    let (status, next) = post_on(
+        &app,
+        &format!("/simulations/{id}/step"),
+        &json!({"generation": 0}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{next}");
+    assert_eq!(next["generation"], 1);
+    let count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM simulation_generations WHERE simulation_id = ?")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(count, 2);
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn preparation_works_with_a_closed_database_pool() {
+    let pool = db::connect("sqlite::memory:").await.unwrap();
+    let app = api::router().with_state(common::app_state(pool.clone()));
+    pool.close().await;
+    let (status, prepared) = post_on(&app, "/simulations/prepare", &preparation_request()).await;
+    assert_eq!(status, StatusCode::OK, "{prepared}");
+    assert_eq!(prepared["generations"], 0);
+}
+
+#[tokio::test]
+async fn preparation_reports_invalid_dimensions_definitions_and_initialization_as_json() {
+    let mut zero_rows = preparation_request();
+    zero_rows["rows"] = json!(0);
+    let mut huge = preparation_request();
+    huge["rows"] = json!(usize::MAX);
+    huge["columns"] = json!(2);
+    let mut unknown = preparation_request();
+    unknown["initialization"]["cells"][0]["type_id"] = json!(99);
+    let mut zero_weights = preparation_request();
+    for cell in zero_weights["initialization"]["cells"]
+        .as_array_mut()
+        .unwrap()
+    {
+        cell["weight"] = json!(0);
+    }
+    let mut excessive_agents = preparation_request();
+    excessive_agents["initialization"]["agents"] = json!([{"type_id": 1, "count": 121}]);
+    let mut mismatched_fixed = preparation_request();
+    mismatched_fixed["initialization"] =
+        json!({"kind": "fixed", "world": life_request()["initial_world"]});
+    let mut invalid_rule = preparation_request();
+    invalid_rule["automaton"]["rules"][0]["actions"][0]["type_id"] = json!(99);
+    for request in [
+        zero_rows,
+        huge,
+        unknown,
+        zero_weights,
+        excessive_agents,
+        mismatched_fixed,
+        invalid_rule,
+    ] {
+        let (status, response) = prepare(&request).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{response}");
+        assert!(
+            response["error"]
+                .as_str()
+                .is_some_and(|message| !message.is_empty())
+        );
+        assert!(response.get("initial_world").is_none());
+    }
+}
+
+#[tokio::test]
+async fn preparation_reports_insufficient_generated_terrain_without_a_partial_world() {
+    let mut request = preparation_request();
+    request["initialization"] = json!({
+        "kind": "random",
+        "cells": [{"type_id": 0, "weight": 1}, {"type_id": 1, "weight": f64::MIN_POSITIVE}],
+        "agents": [{"type_id": 1, "count": 1, "cell_type": 1}]
+    });
+    let (status, response) = prepare(&request).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        response["error"]
+            .as_str()
+            .unwrap()
+            .contains("only 0 permitted positions"),
+        "{response}"
+    );
+    assert!(response.get("initial_world").is_none());
+}
+
+#[tokio::test]
+async fn preparation_rejects_worlds_that_cannot_be_posted_to_the_existing_run_endpoint() {
+    let mut request = preparation_request();
+    request["rows"] = json!(100);
+    request["columns"] = json!(100);
+    let (status, response) = prepare(&request).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{response}");
+    assert!(
+        response["error"]
+            .as_str()
+            .unwrap()
+            .contains("262144-byte request limit"),
+        "{response}"
+    );
+    assert!(response.get("initial_world").is_none());
+}
+
+#[tokio::test]
+async fn preparation_keeps_schema_content_type_and_request_body_errors() {
+    let mut unknown_field = preparation_request();
+    unknown_field["generations"] = json!(10);
+    let mut negative = preparation_request();
+    negative["rows"] = json!(-1);
+    let mut missing_seed = preparation_request();
+    missing_seed.as_object_mut().unwrap().remove("seed");
+    for (body, content_type, expected) in [
+        ("{".to_owned(), "application/json", StatusCode::BAD_REQUEST),
+        (
+            preparation_request().to_string(),
+            "text/plain",
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        ),
+        (
+            unknown_field.to_string(),
+            "application/json",
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            negative.to_string(),
+            "application/json",
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            missing_seed.to_string(),
+            "application/json",
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            format!("{}{}", " ".repeat(256 * 1024), preparation_request()),
+            "application/json",
+            StatusCode::PAYLOAD_TOO_LARGE,
+        ),
+    ] {
+        let (status, response) = send_to("/simulations/prepare", body, content_type).await;
+        assert_eq!(status, expected, "{response}");
+        assert!(response["error"].is_string());
+        assert!(response.get("initial_world").is_none());
+    }
 }
 
 #[tokio::test]
@@ -189,7 +477,7 @@ async fn static_validation_does_not_evaluate_rules_or_promise_runtime_success() 
 #[tokio::test]
 async fn validation_does_not_write_to_or_require_a_live_database_connection() {
     let pool = db::connect("sqlite::memory:").await.unwrap();
-    let app = api::router().with_state(AppState { db: pool.clone() });
+    let app = api::router().with_state(common::app_state(pool.clone()));
     for _ in 0..2 {
         let response = app
             .clone()

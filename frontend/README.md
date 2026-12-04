@@ -18,30 +18,55 @@ către `http://127.0.0.1:3000`, eliminând prefixul `/api`. Adresa backendului s
 schimbă în `proxy.conf.json`. La publicare, serverul web trebuie să facă aceeași
 redirecționare și să servească `index.html` pentru rutele aplicației.
 
+Pentru interpretarea descrierilor, pornește și serviciul Python din directorul
+`ai-service`, într-un terminal separat: `python app.py`. Acesta este momentan un
+mock: orice descriere validă primește același Game of Life. Pagina indică explicit
+această etapă. Exemplele de test pot fi folosite și când Python este oprit.
+
 ## Pagini
 
 - Un click pe **morphix** din header deschide lista simulărilor.
 - `/simulations`: lista salvată în SQLite, căutare după nume, sortare, paginare și ștergere.
   Filtrele sunt păstrate în URL. Căutarea se aplică după o pauză scurtă la tastare.
-- `/simulations/new`: alegerea unuia dintre cele patru exemple temporare, încărcarea lui,
-  alegerea seed-ului și a dimensiunii grilei, validare statică și pornire
+- `/simulations/new`: descrierea în cuvinte a simulării sau alegerea unuia dintre
+  cele patru exemple temporare, alegerea seed-ului și a dimensiunii grilei, validare statică și pornire
   de la generația 0. Configurațiile sunt primite de la backend.
 - `/simulations/:id`: generațiile salvate, grila celulelor, inspector de
   proprietăți, marcajele și tabelul agenților. Simularea poate fi ștearsă și de aici.
 
 Definițiile automatelor și lumile inițiale sunt în `backend/examples/`.
-Formularul expune doar Game of Life, Incendiu de pădure, Difuzie și Ecosistem cu
-agenți. Acestea acoperă celule discrete, reguli probabilistice, proprietăți numerice
-și agenți mobili. Alegerea exemplelor este o etapă temporară pentru testarea
-simulatorului. Direcția finală este crearea printr-un prompt: serviciul AI va
-întoarce definiția automatului și lumea inițială în contractul folosit deja de simulator.
-Această funcție nu este încă implementată; pagina explică etapa actuală.
-Backendul expune aceleași patru exemple temporare.
+Secțiunea „Exemple de test” păstrează Game of Life, Incendiu de pădure, Difuzie și
+Ecosistem cu agenți. Acestea acoperă celule discrete, reguli probabilistice,
+proprietăți numerice și agenți mobili. Alegerea exemplelor este temporară.
+
+Formularul principal trimite `{ description }` la `/api/automata/interpret`.
+Pentru `ready`, afișează explicația, tipurile și regulile în fraze, prin
+`RuleSummaryPipe`. Inițializarea este afișată pentru verificare și păstrată exact,
+inclusiv grupuri multiple pentru același tip. Pentru schimbarea distribuției sau
+a agenților se modifică descrierea și se cere o nouă interpretare.
+Inițializările aleatorii pornesc cu o grilă de 20 × 20, care poate fi schimbată
+înainte de generare; lumile fixe preiau dimensiunile matricei primite. Seed-ul
+inițial este 42. Pregătirea lumii se face numai la validare sau pornire.
+
+`needs_clarification` afișează întrebările, iar `unsupported` afișează motivul.
+Ambele păstrează textul pentru corectare și nu permit pornirea. Editarea descrierii
+invalidează rezultatul precedent și anulează cererile vechi. Erorile de serviciu
+păstrează textul pentru reîncercare, iar părăsirea paginii anulează cererea activă.
+
 Nu există editor de reguli sau import de fișiere în interfață. Parametrii sunt
 inițial cei din exemplul încărcat sau din configurația salvată, apoi pot fi schimbați.
-Butonul „Seed aleatoriu” generează un întreg fără semn pe 32 de biți. Pentru
-exemplele noi, „Generează o lume aleatorie după seed” este activ implicit.
-Generatorul comun folosește definițiile tipurilor, fără ramuri după numele automatului:
+Butonul „Seed aleatoriu” generează un întreg fără semn pe 32 de biți. În modul cu
+exemple, „Generează o lume aleatorie după seed” este activ implicit, iar distribuțiile
+și proprietățile pot fi ajustate prin controalele existente.
+Rust generează lumea inițială folosind definițiile tipurilor, fără ramuri după numele automatului.
+La „Validează”, formularul apelează `/simulations/prepare`, apoi trimite configurația
+primită la `/simulations/validate`. La „Pornește”, apelează `/prepare`, apoi `/run`.
+Pentru generarea aleatorie trimite ponderi, numere de agenți și intervale de
+proprietăți; pentru lumea explicită trimite `kind: fixed` și matricea curentă.
+`WorldInitializer` din Angular deduce setările formularului și construiește aceste
+instrucțiuni. Numerele aleatorii, stările și pozițiile agenților sunt calculate în Rust.
+
+Parametrii inițializării:
 
 - Fiecare tip are o pondere pentru celule, între 0 și 100. Ponderile se normalizează:
   7 și 3 au același efect ca 70 și 30. Fiecare celulă este aleasă independent;
@@ -62,7 +87,8 @@ Setările se găsesc în „Distribuție și proprietăți inițiale”.
 
 Opțiunea aleatorie se poate dezactiva pentru lumea exactă din JSON.
 Același seed și aceeași configurație reproduc aceeași inițializare; validarea și
-pornirea construiesc rezultatul din sursa nemodificată. Seed-ul controlează și
+pornirea trimit aceleași instrucțiuni din sursa nemodificată și folosesc lumea
+întoarsă de backend. Seed-ul controlează și
 regulile probabilistice din backend.
 Nu se alege dinainte un număr de generații. „Înainte” afișează următoarea generație
 salvată sau cere backendului să calculeze și să salveze una nouă. „Înapoi” consultă
@@ -80,8 +106,12 @@ Generarea aleatorie folosește dimensiunea aleasă pentru întreaga lume.
 Micșorarea decupează celulele din afara grilei, dar este refuzată dacă ar elimina
 agenți. Alegerea se confirmă prin „Aplică dimensiunea” sau se anulează prin „Renunță”.
 Rularea și validarea sunt dezactivate cât timp această alegere este deschisă.
-Frontendul verifică bugetul de 100.000 de unități de stare/proprietate pentru o lume înainte
-de a aloca grila și de a trimite cererea; backendul rămâne responsabil de validarea completă.
+Frontendul verifică bugetul de 100.000 de unități de stare/proprietate înainte de
+redimensionarea modelului local sau trimiterea cererii. Rust validează și generează
+lumea și verifică dacă rezultatul încape în limita HTTP existentă de 256 KiB.
+Pe durata pregătirii și a cererii următoare, controalele rămân dezactivate.
+O eroare de pregătire păstrează setările și oprește validarea sau salvarea;
+părăsirea paginii anulează cererea activă.
 
 Grila folosește nuanțe pentru tipurile de obiecte și puncte albastre pentru
 agenți. Legenda include numele și ID-urile tipurilor. Selectarea unei celule

@@ -1,12 +1,17 @@
 # Backend morphix
 
-Pentru L11, [experimentele NN](../experiments/README.md) folosesc direct motorul
-Rust și `world_initializer` pentru generarea datelor. Comanda
-`cargo run --bin export_dataset` exportă Game of Life sau difuzie; serverul
-continuă să pornească prin `cargo run`.
+Pentru L11, [experimentul de predicție a generațiilor](../experiments/README.md)
+exportă date direct din motorul Rust prin `cargo run --bin export_dataset`.
+Serverul continuă să pornească prin `cargo run`.
 
 Din directorul `backend`, pornește serverul cu `cargo run`. Adresa implicită este
 `http://127.0.0.1:3000`; configurația se citește din variabilele de mediu și `.env`.
+
+Legătura cu Python folosește `INTERPRETATION_URL` (implicit
+`http://127.0.0.1:8000/interpret`) și `INTERPRETATION_TIMEOUT_SECONDS` (implicit `10`,
+număr întreg pozitiv). URL-ul este adresa completă a endpoint-ului HTTP al
+serviciului Python. Clientul este creat o singură dată la pornire și este reutilizat
+prin `AppState`. Celelalte endpoint-uri funcționează și când Python este oprit.
 
 ## Variantele implementării
 
@@ -59,8 +64,113 @@ lumea inițială pornind de la un prompt.
 conține date compacte folosite exclusiv de teste pentru mecanismele motorului,
 precum deplasarea, captura și transferul numeric între celule.
 
+## Contractul de interpretare
+
+`src/models/interpretation.rs` definește datele pentru viitoarea legătură cu
+serviciul Python. Sunt implementate structurile, validarea lor și generatorul
+lumii în Rust, endpoint-ul de pregătire și legătura HTTP cu Python.
+Serviciul din `../ai-service` este momentan un mock: orice descriere validă primește
+același exemplu Game of Life, iar explicația spune că textul nu este încă interpretat.
+Implementarea modelului propriu urmează separat.
+
+- `InterpretationRequest` primește `description`, un text care nu poate fi gol.
+- `InterpretationResponse` are trei variante după câmpul `status`: `ready`
+  (explicație, `AutomatonDefinition` și inițializare), `needs_clarification`
+  (întrebări) și `unsupported` (motiv). Explicațiile și întrebările nu pot fi goale.
+- `Initialization` are două variante după câmpul `kind`: `fixed`, cu un `World`
+  explicit, și `random`, cu grupuri de celule și agenți.
+- Un grup de celule conține `type_id`, `weight` și opțional `properties`.
+  Ponderile sunt relative, finite și nenegative; suma trebuie să fie pozitivă și
+  finită. Nu trebuie să însumeze 100.
+- Un grup de agenți conține `type_id`, `count`, opțional `cell_type` și
+  `properties`. `cell_type` absent sau `null` permite orice teren; altfel, terenul
+  trebuie să fie declarat și să poată apărea în distribuția celulelor.
+- Fiecare proprietate specificată are un interval `{ "min": 8, "max": 12 }`.
+  Valorile trebuie să respecte limitele și cerința de număr întreg din definiția
+  tipului. Intervalele egale descriu valori fixe; proprietățile omise vor folosi
+  valorile implicite la generare.
+
+`validate()` verifică definiția și instrucțiunile de inițializare.
+`validate_for_grid()` verifică suplimentar dimensiunile, capacitatea pentru agenți
+și bugetul existent de 100.000 de unități de stare/proprietate, înainte de alocarea
+unei lumi aleatorii. O lume fixă trebuie să aibă exact dimensiunile cerute.
+Un teren cu pondere pozitivă poate apărea, dar numărul efectiv de celule permise
+se va verifica după generare, înainte de plasarea agenților.
+
+Datele JSON cu câmpuri necunoscute sunt respinse. Limitele existente pentru reguli,
+vecinătate și expresii sunt reutilizate și pentru interpretare. Aceste verificări
+nu confirmă că interpretarea descrierii este semantic corectă; explicația regulilor
+va trebui prezentată utilizatorului înainte de pornire.
+
+`src/interpretation_client.rs` trimite descrierea către Python folosind un client
+HTTP asincron. Timpul configurat se aplică întregii cereri și citirii răspunsului.
+Clientul nu urmează redirecționări, folosește direct adresa serviciului și acceptă
+maximum 256 KiB de date primite, inclusiv când lipsește `Content-Length`.
+Răspunsul este deserializat strict și validat cu modelele existente înainte să fie
+returnat clientului. Detaliile erorilor interne ale serviciului nu sunt expuse.
+
+Pornirea mock-ului, într-un terminal separat, din `ai-service`:
+
+```powershell
+python app.py
+```
+
+Verificarea legăturii, cu backendul și mock-ul pornite:
+
+```powershell
+$body = @{ description = 'O lume cu celule vii și moarte' } | ConvertTo-Json
+$interpretation = Invoke-RestMethod -Method Post `
+    -Uri 'http://127.0.0.1:3000/automata/interpret' `
+    -ContentType 'application/json; charset=utf-8' -Body $body
+$interpretation.summary
+```
+
+Pentru `status: ready`, câmpurile `automaton` și `initialization` se pot trimite
+direct către `/simulations/prepare`, împreună cu dimensiunile și seed-ul ales.
+Interpretarea și pregătirea nu scriu în SQLite; salvarea are loc la `/run`.
+Interfața Angular include formularul pentru descriere, afișează explicația și
+regulile, apoi trimite definiția și inițializarea primite la pregătire. Cele patru
+exemple rămân disponibile separat pentru testare. Modelul Python real urmează să
+înlocuiască răspunsul fix, fără schimbarea contractului HTTP.
+
+## Generarea lumii inițiale
+
+`world_initializer::generate(&automaton, &initialization, rows, columns, seed)`
+întoarce un `Result<World, String>`. Verifică planul, dimensiunile și bugetul lumii
+înainte de alocarea grilei. Pentru `fixed`, întoarce o copie independentă a lumii
+primite, păstrând stările, pozițiile și ID-urile agenților.
+
+Pentru `random`, folosește `ChaCha12Rng` cu seed-ul complet de tip `u64`:
+
+1. Alege separat tipul fiecărei celule după ponderile relative.
+2. Creează starea pornind de la valorile implicite ale tipului și aplică intervalele
+   specificate. Intervalele pentru proprietăți întregi includ ambele capete.
+3. Amestecă pozițiile disponibile și plasează mai întâi agenții limitați la un
+   anumit teren, apoi agenții care pot sta oriunde.
+4. Atribuie ID-uri de la 1 și folosește fiecare poziție pentru cel mult un agent.
+5. Verifică lumea rezultată cu validarea existentă a automatului.
+
+Aceeași definiție, același plan, aceleași dimensiuni și același seed reproduc aceeași
+lume în implementarea curentă. Numărul agenților este exact, iar proporțiile
+celulelor pot varia. Dacă terenul generat nu oferă suficiente poziții permise,
+funcția întoarce o eroare cu grupul afectat, numărul cerut și locurile disponibile.
+Planul primit nu este modificat.
+
+Generatorul are propriul RNG. La pornirea simulării, motorul folosește seed-ul
+pentru evoluție, iar lumea inițială concretă este cea care se salvează și se reia.
+Frontendul trimite instrucțiunile de inițializare către `/simulations/prepare`,
+apoi folosește răspunsul pentru validare sau pornire. Angular păstrează deducerea
+setărilor din exemple și ajustarea explicită a grilei fixe; generarea aleatorie
+este executată în Rust. Lumea deja salvată a unei simulări se reia din SQLite.
+
 ## Endpoint-uri
 
+- `POST /automata/interpret`: primește `{ "description": "text" }` și întoarce
+  `ready`, `needs_clarification` sau `unsupported`, toate cu HTTP 200 pentru
+  răspunsuri valide ale serviciului. Descrierea goală sau datele incorecte primesc
+  422 înainte de apelul Python. Un serviciu inaccesibil produce 503, timeout-ul 504,
+  iar un răspuns HTTP nereușit, JSON invalid sau o configurație invalidă de la Python
+  produce 502. Se păstrează răspunsurile JSON pentru 400, 413 și 415 la cereri invalide.
 - `GET /health`: verifică legătura cu baza de date; răspunde cu `ok` sau HTTP 503.
 - `GET /simulations`: listează simulările fără configurații și istorice complete.
   Parametri: `page` (implicit 1), `page_size` (implicit 20, maximum 100), `search`
@@ -73,6 +183,15 @@ precum deplasarea, captura și transferul numeric între celule.
 - `GET /simulations/examples/{name}`: întoarce configurația completă a unui exemplu,
   de exemplu `game-of-life`, `diffusion` sau `forest-fire`. Numele necunoscute produc
   HTTP 404. Frontend-ul folosește fișierele originale prin acest endpoint.
+- `POST /simulations/prepare`: primește `automaton`, `initialization`, `rows`,
+  `columns`, `seed` și opțional `save_history` (implicit `true`). Întoarce direct un
+  `SimulationRequest` cu lumea inițială concretă și `generations: 0`, pregătit pentru
+  `/validate` sau `/run`. Generarea rulează în `spawn_blocking`; pregătirea nu scrie
+  în SQLite și funcționează și cu o conexiune închisă. Datele invalide, terenul
+  insuficient sau un rezultat care depășește limita HTTP de 256 KiB primesc 422 cu
+  un mesaj JSON. Limita rezultatului este verificată în forma JSON compactă, pentru
+  ca acesta să poată fi retrimis direct la `/run`. JSON-ul incorect primește 400,
+  un tip de conținut neacceptat 415, iar corpul unei cereri peste 256 KiB primește 413.
 - `POST /simulations/validate`: verifică o cerere înainte de rulare și răspunde cu
   `{ "valid": true }`. Nu calculează generații și nu salvează în SQLite.
 - `POST /simulations/run`: primește JSON cu `automaton`, `initial_world`, `generations`
@@ -98,6 +217,34 @@ apelează `/step` la fiecare avansare dincolo de istoricul calculat. Acest flux 
 are limita cumulativă de 1.000 de generații sau de 100.000 de unități de istoric:
 limita de stare/proprietăți se aplică unei singure lumi, iar istoricul rămâne în SQLite.
 Vechiul `/run` păstrează limitele unui lot calculat și returnat într-o singură cerere.
+
+Exemplu de pregătire și pornire din PowerShell, cu serverul pornit:
+
+```powershell
+$example = Invoke-RestMethod 'http://127.0.0.1:3000/simulations/examples/game-of-life'
+$body = @{
+    automaton = $example.automaton
+    initialization = @{
+        kind = 'random'
+        cells = @(
+            @{ type_id = 0; weight = 7 }
+            @{ type_id = 1; weight = 3 }
+        )
+        agents = @()
+    }
+    rows = 20
+    columns = 20
+    seed = 42
+} | ConvertTo-Json -Depth 100 -Compress
+$prepared = Invoke-RestMethod -Method Post `
+    -Uri 'http://127.0.0.1:3000/simulations/prepare' `
+    -ContentType 'application/json' -Body $body
+$result = Invoke-RestMethod -Method Post `
+    -Uri 'http://127.0.0.1:3000/simulations/run' `
+    -ContentType 'application/json' `
+    -Body ($prepared | ConvertTo-Json -Depth 100 -Compress)
+$result.id
+```
 
 Tabela `simulation_checkpoints`, creată la pornire prin scriptul existent,
 păstrează poziția generatorului aleatoriu și ultimul ID de agent alocat.

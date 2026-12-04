@@ -2,6 +2,7 @@ use axum::{Router, extract::State, http::StatusCode, routing::get};
 use backend::{
     api,
     config::{Config, db, state::AppState},
+    interpretation_client::InterpretationClient,
 };
 
 #[tokio::main]
@@ -13,11 +14,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let config = Config::from_env()?;
+    let interpreter =
+        InterpretationClient::new(&config.interpretation_url, config.interpretation_timeout)?;
     let pool = db::connect(&config.database_url).await?;
     let app = Router::new()
         .route("/health", get(health))
         .merge(api::router())
-        .with_state(AppState { db: pool.clone() });
+        .with_state(AppState {
+            db: pool.clone(),
+            interpreter,
+        });
     let listener = tokio::net::TcpListener::bind(config.address).await?;
 
     println!("Listening on http://{}", listener.local_addr()?);

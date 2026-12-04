@@ -1,14 +1,22 @@
 import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
+import { KeyValuePipe } from '@angular/common';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router } from '@angular/router';
-import { finalize, Observable, Subscription } from 'rxjs';
+import { finalize, Observable, Subscription, switchMap } from 'rxjs';
 import { SimulationsApi, simulationErrorMessage } from '../simulations-api';
-import { InitialTypeSettings, SimulationRequest } from '../simulation.models';
+import {
+  InitialTypeSettings,
+  InterpretationResponse,
+  SimulationPreparationRequest,
+  SimulationRequest,
+  World,
+} from '../simulation.models';
 import { WorldInitializer } from '../world-initializer';
+import { RuleSummaryPipe } from '../rule-summary-pipe';
 
 @Component({
-  imports: [ReactiveFormsModule],
+  imports: [ReactiveFormsModule, RuleSummaryPipe, KeyValuePipe],
   selector: 'app-simulation-create',
   styleUrl: './simulation-create.css',
   templateUrl: './simulation-create.html',
@@ -20,11 +28,29 @@ export class SimulationCreate {
   private readonly destroyRef = inject(DestroyRef);
   private requestSubscription?: Subscription;
 
-  readonly busy = signal<'loading' | 'validating' | 'running' | null>(null);
+  readonly busy = signal<'loading' | 'interpreting' | 'validating' | 'running' | null>(null);
   readonly error = signal('');
   readonly message = signal('');
   readonly validated = signal(false);
   readonly configuration = signal<SimulationRequest | null>(null);
+  readonly description = new FormControl('', { nonNullable: true });
+  readonly descriptionForm = new FormGroup({ description: this.description });
+  readonly interpretation = signal<InterpretationResponse | null>(null);
+  readonly readyInterpretation = computed(() => {
+    const response = this.interpretation();
+    return response?.status === 'ready' ? response : null;
+  });
+  readonly automaton = computed(
+    () => this.configuration()?.automaton ?? this.readyInterpretation()?.automaton ?? null,
+  );
+  readonly fixedWorld = computed(() => {
+    const response = this.readyInterpretation();
+    return (
+      this.configuration()?.initial_world ??
+      (response?.initialization.kind === 'fixed' ? response.initialization.world : null)
+    );
+  });
+  readonly dimensions = signal({ rows: 20, columns: 20 });
   readonly initialTypes = signal<InitialTypeSettings[]>([]);
   readonly source = signal('');
   readonly editingGrid = signal(false);
@@ -62,9 +88,8 @@ export class SimulationCreate {
     }),
   });
   readonly newCellType = computed(() => {
-    const request = this.configuration();
-    const typeId = request?.initial_world.cells[0][0].type_id;
-    return request?.automaton.object_types.find((type) => type.id === typeId);
+    const typeId = this.fixedWorld()?.cells[0]?.[0]?.type_id;
+    return this.automaton()?.object_types.find((type) => type.id === typeId);
   });
   readonly example = new FormControl('game-of-life', { nonNullable: true });
   readonly examples = [
@@ -77,6 +102,46 @@ export class SimulationCreate {
   constructor() {
     this.destroyRef.onDestroy(() => this.requestSubscription?.unsubscribe());
     this.parameters.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => this.clearValidation());
+    this.description.valueChanges
+      .pipe(takeUntilDestroyed())
+      .subscribe(() => this.clearConfiguration());
+  }
+
+  interpret() {
+    if (this.busy()) return;
+    this.clearConfiguration();
+    if (!this.description.value.trim()) {
+      this.description.markAsTouched();
+      this.error.set('Scrie o descriere înainte de interpretare.');
+      return;
+    }
+    this.source.set('Descriere');
+    this.busy.set('interpreting');
+    this.requestSubscription = this.api
+      .interpret({ description: this.description.value })
+      .pipe(
+        takeUntilDestroyed(this.destroyRef),
+        finalize(() => this.busy.set(null)),
+      )
+      .subscribe({
+        next: (response) => {
+          this.interpretation.set(response);
+          if (response.status === 'ready') {
+            const world =
+              response.initialization.kind === 'fixed' ? response.initialization.world : null;
+            this.dimensions.set(
+              world
+                ? { rows: world.cells.length, columns: world.cells[0].length }
+                : { rows: 20, columns: 20 },
+            );
+            this.parameters.reset(
+              { seed: 42, randomize: response.initialization.kind === 'random' },
+              { emitEvent: false },
+            );
+          }
+        },
+        error: (error: unknown) => this.error.set(simulationErrorMessage(error)),
+      });
   }
 
   loadExample() {
@@ -88,6 +153,10 @@ export class SimulationCreate {
     );
   }
 
+  typeName(id: number) {
+    return this.automaton()?.object_types.find((type) => type.id === id)?.name ?? `#${id}`;
+  }
+
   validate() {
     if (this.busy() || this.editingGrid()) return;
     const request = this.prepareRequest();
@@ -97,8 +166,9 @@ export class SimulationCreate {
     this.validated.set(false);
     this.busy.set('validating');
     this.requestSubscription = this.api
-      .validate(request)
+      .prepare(request)
       .pipe(
+        switchMap((prepared) => this.api.validate(prepared)),
         takeUntilDestroyed(this.destroyRef),
         finalize(() => this.busy.set(null)),
       )
@@ -121,8 +191,9 @@ export class SimulationCreate {
     this.message.set('');
     this.busy.set('running');
     this.requestSubscription = this.api
-      .run(request)
+      .prepare(request)
       .pipe(
+        switchMap((prepared) => this.api.run(prepared)),
         takeUntilDestroyed(this.destroyRef),
         finalize(() => this.busy.set(null)),
       )
@@ -133,7 +204,7 @@ export class SimulationCreate {
   }
 
   generateSeed() {
-    if (this.busy() || !this.configuration()) return;
+    if (this.busy() || !this.automaton()) return;
     const seed = crypto.getRandomValues(new Uint32Array(1))[0];
     this.parameters.controls.seed.setValue(seed);
     this.parameters.controls.seed.markAsDirty();
@@ -173,12 +244,8 @@ export class SimulationCreate {
   }
 
   editGridSize() {
-    const request = this.configuration();
-    if (this.busy() || !request) return;
-    this.gridSize.reset({
-      rows: request.initial_world.cells.length,
-      columns: request.initial_world.cells[0].length,
-    });
+    if (this.busy() || !this.automaton()) return;
+    this.gridSize.reset(this.dimensions());
     this.error.set('');
     this.message.set('');
     this.editingGrid.set(true);
@@ -192,8 +259,9 @@ export class SimulationCreate {
 
   applyGridSize() {
     const request = this.configuration();
+    const world = this.fixedWorld();
     const type = this.newCellType();
-    if (this.busy() || !request || !type || !this.editingGrid()) return;
+    if (this.busy() || !this.automaton() || !this.editingGrid()) return;
     this.error.set('');
     if (this.gridSize.invalid) {
       this.gridSize.markAllAsTouched();
@@ -203,9 +271,7 @@ export class SimulationCreate {
     if (!this.validParameters()) return;
     const { rows, columns } = this.gridSize.getRawValue();
     if (
-      request.initial_world.agents.some(
-        (agent) => agent.position.row >= rows || agent.position.col >= columns,
-      )
+      world?.agents.some((agent) => agent.position.row >= rows || agent.position.col >= columns)
     ) {
       this.error.set(
         'Dimensiunea aleasă ar elimina agenți. Alege o grilă care să cuprindă pozițiile lor inițiale.',
@@ -214,25 +280,35 @@ export class SimulationCreate {
     }
     if (!this.fitsHistoryBudget(rows, columns)) return;
 
-    const cells = Array.from({ length: rows }, (_, row) =>
-      Array.from(
-        { length: columns },
-        (_, col) =>
-          request.initial_world.cells[row]?.[col] ?? {
-            type_id: type.id,
-            properties: Object.fromEntries(
-              Object.entries(type.properties).map(([name, property]) => [
-                name,
-                property.default_value,
-              ]),
-            ),
-          },
-      ),
-    );
-    this.configuration.set({
-      ...request,
-      initial_world: { ...request.initial_world, cells },
-    });
+    if (world && type) {
+      const cells = Array.from({ length: rows }, (_, row) =>
+        Array.from(
+          { length: columns },
+          (_, col) =>
+            world.cells[row]?.[col] ?? {
+              type_id: type.id,
+              properties: Object.fromEntries(
+                Object.entries(type.properties).map(([name, property]) => [
+                  name,
+                  property.default_value,
+                ]),
+              ),
+            },
+        ),
+      );
+      const resized: World = { ...world, cells };
+      if (request) {
+        this.configuration.set({ ...request, initial_world: resized });
+      } else {
+        const response = this.readyInterpretation();
+        if (response)
+          this.interpretation.set({
+            ...response,
+            initialization: { kind: 'fixed', world: resized },
+          });
+      }
+    }
+    this.dimensions.set({ rows, columns });
     this.editingGrid.set(false);
     this.clearValidation();
     this.message.set(`Grila a fost schimbată la ${rows} × ${columns}.`);
@@ -245,25 +321,24 @@ export class SimulationCreate {
     return false;
   }
 
-  private prepareRequest(): SimulationRequest | null {
-    const configuration = this.configuration();
-    if (!configuration || !this.validParameters()) return null;
-    if (
-      !this.fitsHistoryBudget(
-        configuration.initial_world.cells.length,
-        configuration.initial_world.cells[0].length,
-      )
-    )
-      return null;
+  private prepareRequest(): SimulationPreparationRequest | null {
+    const automaton = this.automaton();
+    if (!automaton || !this.validParameters()) return null;
     const { seed, randomize } = this.parameters.getRawValue();
     try {
+      const initialization =
+        this.readyInterpretation()?.initialization ??
+        (randomize
+          ? this.initializer.plan(this.initialTypes())
+          : { kind: 'fixed' as const, world: this.fixedWorld()! });
+      const { rows, columns } = this.dimensions();
+      if (!this.fitsHistoryBudget(rows, columns)) return null;
       return {
-        ...configuration,
+        automaton,
+        initialization,
+        rows,
+        columns,
         seed,
-        initial_world: randomize
-          ? this.initializer.generate(configuration, this.initialTypes(), seed)
-          : configuration.initial_world,
-        generations: 0,
         save_history: true,
       };
     } catch (error: unknown) {
@@ -273,16 +348,25 @@ export class SimulationCreate {
   }
 
   private fitsHistoryBudget(rows: number, columns: number) {
-    const request = this.configuration();
-    if (!request) return false;
+    const automaton = this.automaton();
+    if (!automaton) return false;
     const maxProperties = Math.max(
       0,
-      ...request.automaton.object_types.map((type) => Object.keys(type.properties).length),
+      ...automaton.object_types.map((type) => Object.keys(type.properties).length),
     );
     // Limit one world before allocating it; history is generated one step at a time.
-    const agentCount = this.parameters.controls.randomize.value
-      ? this.initialTypes().reduce((total, type) => total + Math.max(0, type.agent_count ?? 0), 0)
-      : request.initial_world.agents.length;
+    const interpreted = this.readyInterpretation()?.initialization;
+    const agentCount =
+      interpreted?.kind === 'random'
+        ? interpreted.agents.reduce((total, group) => total + group.count, 0)
+        : interpreted?.kind === 'fixed'
+          ? interpreted.world.agents.length
+          : this.parameters.controls.randomize.value
+            ? this.initialTypes().reduce(
+                (total, type) => total + Math.max(0, type.agent_count ?? 0),
+                0,
+              )
+            : (this.fixedWorld()?.agents.length ?? 0);
     const units = (rows * columns + agentCount) * (maxProperties + 1);
     if (units <= 100000) return true;
     this.error.set(
@@ -316,6 +400,10 @@ export class SimulationCreate {
             { emitEvent: false },
           );
           this.configuration.set(configuration);
+          this.dimensions.set({
+            rows: configuration.initial_world.cells.length,
+            columns: configuration.initial_world.cells[0].length,
+          });
           this.initialTypes.set(this.initializer.settings(configuration));
           this.message.set('Configurația a fost încărcată.');
         },
@@ -326,6 +414,8 @@ export class SimulationCreate {
   private clearConfiguration() {
     this.requestSubscription?.unsubscribe();
     this.configuration.set(null);
+    this.interpretation.set(null);
+    this.dimensions.set({ rows: 20, columns: 20 });
     this.initialTypes.set([]);
     this.editingGrid.set(false);
     this.source.set('');

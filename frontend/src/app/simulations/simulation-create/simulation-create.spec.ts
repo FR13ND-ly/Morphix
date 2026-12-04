@@ -4,7 +4,12 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { provideRouter, Router } from '@angular/router';
 import { vi } from 'vitest';
 import { SimulationCreate } from './simulation-create';
-import { SimulationRequest } from '../simulation.models';
+import {
+  Initialization,
+  InterpretationResponse,
+  SimulationPreparationRequest,
+  SimulationRequest,
+} from '../simulation.models';
 
 describe('SimulationCreate', () => {
   let component: SimulationCreate;
@@ -45,10 +50,59 @@ describe('SimulationCreate', () => {
     http.expectOne('/api/simulations/examples/game-of-life').flush(request);
   }
 
-  it('requires a loaded example and offers no file import or editor', () => {
+  function readyResponse(
+    initialization: Initialization = {
+      kind: 'random',
+      cells: [{ type_id: 0, weight: 1 }],
+      agents: [],
+    },
+  ) {
+    return {
+      status: 'ready' as const,
+      summary: 'Modelul interpretat folosește celule goale.',
+      automaton: {
+        ...request.automaton,
+        rules: [
+          {
+            target: 'cell' as const,
+            condition: { kind: 'always' as const },
+            probability: 1,
+            actions: [{ kind: 'set_type' as const, type_id: 0 }],
+          },
+        ],
+      },
+      initialization,
+    };
+  }
+
+  function interpretResponse(response: InterpretationResponse = readyResponse()) {
+    component.description.setValue('O lume cu celule și reguli.');
+    component.interpret();
+    http.expectOne('/api/automata/interpret').flush(response);
+  }
+
+  function flushPreparation() {
+    const call = http.expectOne('/api/simulations/prepare');
+    const body = call.request.body as SimulationPreparationRequest;
+    const prepared: SimulationRequest = {
+      ...startedRequest,
+      automaton: body.automaton,
+      seed: body.seed,
+      save_history: body.save_history ?? true,
+      initial_world:
+        body.initialization.kind === 'fixed'
+          ? body.initialization.world
+          : startedRequest.initial_world,
+    };
+    call.flush(prepared);
+    return prepared;
+  }
+
+  it('offers description input and examples and requires a definition before running', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('input[type="file"]')).toBeNull();
-    expect(fixture.nativeElement.querySelector('textarea')).toBeNull();
+    expect(fixture.nativeElement.querySelector('textarea#description')).not.toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('primește momentan același exemplu');
     expect(component.configuration()).toBeNull();
     component.run();
     component.validate();
@@ -70,6 +124,7 @@ describe('SimulationCreate', () => {
   it('clears validation when another example is selected', () => {
     loadExample();
     component.validate();
+    flushPreparation();
     http.expectOne('/api/simulations/validate').flush({ valid: true });
     expect(component.validated()).toBe(true);
     component.example.setValue('diffusion');
@@ -97,6 +152,7 @@ describe('SimulationCreate', () => {
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     component.run();
     component.run();
+    flushPreparation();
     const call = http.expectOne('/api/simulations/run');
     expect(call.request.body).toEqual(startedRequest);
     call.flush({ id: 9, seed: 42, history: [] });
@@ -106,6 +162,7 @@ describe('SimulationCreate', () => {
   it('keeps the loaded configuration after a runtime rejection', () => {
     loadExample();
     component.run();
+    flushPreparation();
     http
       .expectOne('/api/simulations/run')
       .flush({ error: 'Invalid generated value' }, { status: 422, statusText: 'Invalid' });
@@ -117,6 +174,7 @@ describe('SimulationCreate', () => {
   it('cancels validation when leaving the creation page', () => {
     loadExample();
     component.validate();
+    flushPreparation();
     const obsolete = http.expectOne('/api/simulations/validate');
     fixture.destroy();
     expect(obsolete.cancelled).toBe(true);
@@ -129,6 +187,7 @@ describe('SimulationCreate', () => {
     seed.value = '123';
     seed.dispatchEvent(new Event('input'));
     component.validate();
+    flushPreparation();
     const validation = http.expectOne('/api/simulations/validate');
     expect(validation.request.body).toEqual({
       ...request,
@@ -138,6 +197,7 @@ describe('SimulationCreate', () => {
     });
     validation.flush({ valid: true });
     component.run();
+    flushPreparation();
     const run = http.expectOne('/api/simulations/run');
     expect(run.request.body).toEqual(validation.request.body);
     run.flush({ error: 'Temporary error' }, { status: 500, statusText: 'Error' });
@@ -148,6 +208,7 @@ describe('SimulationCreate', () => {
   it('generates a safe random seed through the button and clears previous validation', () => {
     loadExample();
     component.validate();
+    flushPreparation();
     http.expectOne('/api/simulations/validate').flush({ valid: true });
     const random = vi
       .spyOn(crypto, 'getRandomValues')
@@ -163,6 +224,7 @@ describe('SimulationCreate', () => {
     expect(fixture.nativeElement.querySelector('#seed').value).toBe('4000000000');
     expect(component.validated()).toBe(false);
     component.validate();
+    flushPreparation();
     const validation = http.expectOne('/api/simulations/validate');
     expect(validation.request.body.seed).toBe(4000000000);
     validation.flush({ valid: true });
@@ -185,6 +247,7 @@ describe('SimulationCreate', () => {
     loadExample();
     component.parameters.patchValue({ seed: Number.MAX_SAFE_INTEGER });
     component.validate();
+    flushPreparation();
     const validation = http.expectOne('/api/simulations/validate');
     expect(validation.request.body.generations).toBe(0);
     expect(validation.request.body.seed).toBe(Number.MAX_SAFE_INTEGER);
@@ -217,6 +280,7 @@ describe('SimulationCreate', () => {
     http.expectOne('/api/simulations/examples/game-of-life').flush(original);
     component.parameters.controls.randomize.setValue(false);
     component.validate();
+    flushPreparation();
     http.expectOne('/api/simulations/validate').flush({ valid: true });
     component.editGridSize();
     component.gridSize.setValue({ rows: 2, columns: 3 });
@@ -233,6 +297,7 @@ describe('SimulationCreate', () => {
     expect(component.editingGrid()).toBe(false);
     expect(component.validated()).toBe(false);
     component.validate();
+    flushPreparation();
     const validation = http.expectOne('/api/simulations/validate');
     expect(validation.request.body.initial_world.cells).toEqual(cells);
     validation.flush({ valid: true });
@@ -328,7 +393,7 @@ describe('SimulationCreate', () => {
     expect(component.editingGrid()).toBe(false);
   });
 
-  it('uses the seed for repeatable generated worlds and sends the exact validated world when starting', () => {
+  it('sends settings to Rust and forwards the returned world unchanged to validation and execution', () => {
     const original: SimulationRequest = {
       ...request,
       automaton: {
@@ -344,53 +409,79 @@ describe('SimulationCreate', () => {
         ],
       },
       initial_world: {
-        cells: [0, 1, 2].map((row) =>
-          [0, 1, 2].map((col) => ({ type_id: 0, properties: { heat: row * 3 + col } })),
-        ),
+        cells: [
+          [
+            { type_id: 0, properties: { heat: 10 } },
+            { type_id: 0, properties: { heat: 30 } },
+          ],
+        ],
         agents: [
           { id: 7, position: { row: 0, col: 1 }, state: { type_id: 0, properties: { heat: 100 } } },
-          { id: 8, position: { row: 2, col: 2 }, state: { type_id: 0, properties: { heat: 50 } } },
         ],
       },
     };
     component.loadExample();
     http.expectOne('/api/simulations/examples/game-of-life').flush(original);
-    function prepared(seed: number) {
-      component.parameters.controls.seed.setValue(seed);
-      component.validate();
-      const validation = http.expectOne('/api/simulations/validate');
-      validation.flush({ valid: true });
-      return validation.request.body as SimulationRequest;
-    }
-    const first = prepared(42);
-    const different = prepared(123);
-    const repeated = prepared(42);
-    expect(first.initial_world).toEqual(repeated.initial_world);
-    expect(first.initial_world).not.toEqual(different.initial_world);
-    expect(
-      first.initial_world.cells
-        .flat()
-        .every(
-          (cell) =>
-            Number.isInteger(cell.properties['heat']) &&
-            cell.properties['heat'] >= 0 &&
-            cell.properties['heat'] <= 100,
-        ),
-    ).toBe(true);
-    expect(first.initial_world.agents.length).toBe(2);
-    for (const agent of first.initial_world.agents) {
-      const terrain = first.initial_world.cells[agent.position.row][agent.position.col];
-      expect(terrain.type_id).toBe(0);
-    }
-    expect(component.configuration()).toEqual(original);
+    component.parameters.controls.seed.setValue(123);
+    const expectedPreparation: SimulationPreparationRequest = {
+      automaton: original.automaton,
+      initialization: {
+        kind: 'random',
+        cells: [{ type_id: 0, weight: 100, properties: { heat: { min: 10, max: 100 } } }],
+        agents: [
+          { type_id: 0, count: 1, cell_type: 0, properties: { heat: { min: 10, max: 100 } } },
+        ],
+      },
+      rows: 1,
+      columns: 2,
+      seed: 123,
+      save_history: true,
+    };
+    const backendWorld: SimulationRequest = {
+      ...original,
+      generations: 0,
+      seed: 123,
+      initial_world: {
+        cells: [
+          [
+            { type_id: 0, properties: { heat: 66 } },
+            { type_id: 0, properties: { heat: 42 } },
+          ],
+        ],
+        agents: [
+          { id: 1, position: { row: 0, col: 0 }, state: { type_id: 0, properties: { heat: 70 } } },
+        ],
+      },
+    };
+    component.validate();
+    const firstPreparation = http.expectOne('/api/simulations/prepare');
+    expect(firstPreparation.request.body).toEqual(expectedPreparation);
+    http.expectNone('/api/simulations/validate');
+    firstPreparation.flush(backendWorld);
+    const validation = http.expectOne('/api/simulations/validate');
+    expect(validation.request.body).toEqual(backendWorld);
+    validation.flush({ valid: true });
     component.run();
+    const secondPreparation = http.expectOne('/api/simulations/prepare');
+    expect(secondPreparation.request.body).toEqual(expectedPreparation);
+    secondPreparation.flush(backendWorld);
     const run = http.expectOne('/api/simulations/run');
-    expect(run.request.body).toEqual(repeated);
-    expect(run.request.body).not.toHaveProperty('randomize');
+    expect(run.request.body).toEqual(backendWorld);
     run.flush({ error: 'Temporary error' }, { status: 500, statusText: 'Error' });
+    expect(component.configuration()).toEqual(original);
+
     component.parameters.controls.randomize.setValue(false);
-    const unchanged = prepared(123);
-    expect(unchanged.initial_world).toEqual(original.initial_world);
+    component.validate();
+    const fixedPreparation = http.expectOne('/api/simulations/prepare');
+    expect(fixedPreparation.request.body.initialization).toEqual({
+      kind: 'fixed',
+      world: original.initial_world,
+    });
+    const fixedWorld = { ...original, generations: 0, seed: 123 };
+    fixedPreparation.flush(fixedWorld);
+    const fixedValidation = http.expectOne('/api/simulations/validate');
+    expect(fixedValidation.request.body).toEqual(fixedWorld);
+    fixedValidation.flush({ valid: true });
   });
 
   it('applies initialization controls and rejects all-zero weights before HTTP validation', () => {
@@ -404,6 +495,300 @@ describe('SimulationCreate', () => {
     expect(component.error()).toContain('Cel puțin un tip');
     component.parameters.controls.randomize.setValue(false);
     component.validate();
+    flushPreparation();
     http.expectOne('/api/simulations/validate').flush({ valid: true });
+  });
+
+  it('keeps the form busy through preparation and execution and blocks duplicate actions', () => {
+    loadExample();
+    vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    component.run();
+    expect(component.busy()).toBe('running');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#seed').matches(':disabled')).toBe(true);
+    component.run();
+    component.validate();
+    http.expectNone('/api/simulations/run');
+    http.expectNone('/api/simulations/validate');
+    flushPreparation();
+    const run = http.expectOne('/api/simulations/run');
+    expect(component.busy()).toBe('running');
+    component.run();
+    component.validate();
+    http.expectNone('/api/simulations/prepare');
+    run.flush({ id: 9, seed: 42, history: [] });
+    expect(component.busy()).toBeNull();
+  });
+
+  for (const action of ['validate', 'run'] as const) {
+    it(
+      'keeps settings and stops downstream requests when preparation fails during ' + action,
+      () => {
+        loadExample();
+        component[action]();
+        http
+          .expectOne('/api/simulations/prepare')
+          .flush(
+            { error: 'Not enough permitted positions' },
+            { status: 422, statusText: 'Invalid' },
+          );
+        expect(component.configuration()).toEqual(request);
+        expect(component.error()).toBe('Not enough permitted positions');
+        expect(component.busy()).toBeNull();
+        expect(component.validated()).toBe(false);
+        http.expectNone('/api/simulations/validate');
+        http.expectNone('/api/simulations/run');
+      },
+    );
+  }
+
+  it('cancels pending preparation when leaving the page', () => {
+    loadExample();
+    component.run();
+    const preparation = http.expectOne('/api/simulations/prepare');
+    fixture.destroy();
+    expect(preparation.cancelled).toBe(true);
+    http.expectNone('/api/simulations/run');
+  });
+
+  it('cancels pending execution after preparation when leaving the page', () => {
+    loadExample();
+    component.run();
+    flushPreparation();
+    const run = http.expectOne('/api/simulations/run');
+    fixture.destroy();
+    expect(run.cancelled).toBe(true);
+  });
+
+  it.each(['', ' \n\t '])('rejects an empty description before HTTP: %j', (description) => {
+    loadExample();
+    component.description.setValue(description);
+    component.interpret();
+    expect(component.error()).toContain('Scrie o descriere');
+    expect(component.description.touched).toBe(true);
+    expect(component.automaton()).toBeNull();
+    http.expectNone('/api/automata/interpret');
+  });
+
+  it('renders the summary and readable rules and allows parameters before generating a world', () => {
+    interpretResponse();
+    fixture.detectChanges();
+    expect(component.configuration()).toBeNull();
+    expect(component.automaton()?.name).toBe('Game of Life');
+    expect(component.dimensions()).toEqual({ rows: 20, columns: 20 });
+    expect(component.parameters.controls.seed.value).toBe(42);
+    expect(fixture.nativeElement.querySelector('#interpretation-summary').textContent).toContain(
+      'celule goale',
+    );
+    expect(fixture.nativeElement.textContent).toContain('Reguli interpretate');
+    expect(fixture.nativeElement.textContent).toContain('Probabilitate: 100%');
+    expect(fixture.nativeElement.querySelector('#weight-0')).toBeNull();
+    expect(fixture.nativeElement.querySelector('#seed').matches(':disabled')).toBe(false);
+    http.expectNone('/api/simulations/prepare');
+  });
+
+  it('submits the description through the rendered form button', () => {
+    fixture.detectChanges();
+    const textarea: HTMLTextAreaElement = fixture.nativeElement.querySelector('#description');
+    textarea.value = 'O descriere trimisă din formular.';
+    textarea.dispatchEvent(new Event('input'));
+    fixture.nativeElement.querySelector('form button[type="submit"]').click();
+    const call = http.expectOne('/api/automata/interpret');
+    expect(call.request.body).toEqual({ description: textarea.value });
+    call.flush(readyResponse());
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#interpretation-summary').textContent).toContain(
+      'celule goale',
+    );
+  });
+
+  it('preserves interpreted groups exactly when preparing, validating and starting', () => {
+    const response = readyResponse({
+      kind: 'random',
+      cells: [
+        { type_id: 0, weight: 3, properties: { heat: { min: 10, max: 20 } } },
+        { type_id: 0, weight: 7, properties: { heat: { min: 80, max: 90 } } },
+      ],
+      agents: [{ type_id: 0, count: 1, cell_type: 0, properties: { heat: { min: 42, max: 42 } } }],
+    });
+    response.automaton.object_types = [
+      {
+        id: 0,
+        name: 'Teren',
+        properties: {
+          heat: { default_value: 0, min_value: 0, max_value: 100, integer_only: false },
+        },
+      },
+    ];
+    const original = structuredClone(response);
+    interpretResponse(response);
+    component.editGridSize();
+    component.gridSize.setValue({ rows: 4, columns: 5 });
+    component.applyGridSize();
+    component.parameters.controls.seed.setValue(123);
+    component.validate();
+    const prepare = http.expectOne('/api/simulations/prepare');
+    expect(prepare.request.body).toEqual({
+      automaton: response.automaton,
+      initialization: response.initialization,
+      rows: 4,
+      columns: 5,
+      seed: 123,
+      save_history: true,
+    });
+    const prepared: SimulationRequest = {
+      automaton: response.automaton,
+      generations: 0,
+      seed: 123,
+      save_history: true,
+      initial_world: {
+        cells: Array.from({ length: 4 }, () =>
+          Array.from({ length: 5 }, () => ({ type_id: 0, properties: { heat: 85 } })),
+        ),
+        agents: [
+          { id: 1, position: { row: 0, col: 0 }, state: { type_id: 0, properties: { heat: 42 } } },
+        ],
+      },
+    };
+    prepare.flush(prepared);
+    const validation = http.expectOne('/api/simulations/validate');
+    expect(validation.request.body).toEqual(prepared);
+    validation.flush({ valid: true });
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    component.run();
+    const secondPrepare = http.expectOne('/api/simulations/prepare');
+    expect(secondPrepare.request.body).toEqual(prepare.request.body);
+    secondPrepare.flush(prepared);
+    const run = http.expectOne('/api/simulations/run');
+    expect(run.request.body).toEqual(prepared);
+    run.flush({ id: 9, seed: 123, history: [] });
+    expect(navigate).toHaveBeenCalledWith(['/simulations', 9]);
+    expect(response).toEqual(original);
+  });
+
+  it('preserves and explicitly resizes interpreted fixed worlds with their agent IDs', () => {
+    const world = {
+      cells: [[{ type_id: 0, properties: {} }]],
+      agents: [{ id: 7, position: { row: 0, col: 0 }, state: { type_id: 0, properties: {} } }],
+    };
+    interpretResponse(readyResponse({ kind: 'fixed', world }));
+    expect(component.dimensions()).toEqual({ rows: 1, columns: 1 });
+    expect(component.parameters.controls.randomize.value).toBe(false);
+    component.editGridSize();
+    component.gridSize.setValue({ rows: 2, columns: 3 });
+    component.applyGridSize();
+    expect(component.fixedWorld()?.cells.map((row) => row.length)).toEqual([3, 3]);
+    expect(world.cells.length).toBe(1);
+    component.validate();
+    const prepare = http.expectOne('/api/simulations/prepare');
+    expect(prepare.request.body.initialization).toEqual({
+      kind: 'fixed',
+      world: component.fixedWorld(),
+    });
+    const prepared = {
+      ...startedRequest,
+      automaton: component.automaton()!,
+      initial_world: component.fixedWorld()!,
+    };
+    prepare.flush(prepared);
+    const validation = http.expectOne('/api/simulations/validate');
+    expect(validation.request.body.initial_world.agents[0].id).toBe(7);
+    validation.flush({ valid: true });
+  });
+
+  for (const response of [
+    { status: 'needs_clarification' as const, questions: ['Câți agenți?', 'Ce vecinătate?'] },
+    { status: 'unsupported' as const, message: 'Acțiunea cerută nu este disponibilă.' },
+  ]) {
+    it('shows ' + response.status + ' and prevents using the previous example', () => {
+      loadExample();
+      interpretResponse(response);
+      fixture.detectChanges();
+      expect(component.automaton()).toBeNull();
+      expect(component.description.value).toBe('O lume cu celule și reguli.');
+      expect(fixture.nativeElement.textContent).toContain(
+        response.status === 'needs_clarification' ? 'Câți agenți?' : response.message,
+      );
+      component.run();
+      component.validate();
+      http.expectNone('/api/simulations/prepare');
+      component.description.setValue(component.description.value + '\nMai multe detalii.');
+      expect(component.interpretation()).toBeNull();
+    });
+  }
+
+  it.each([502, 503, 504])(
+    'preserves the prompt after interpretation HTTP %s and allows retry',
+    (status) => {
+      component.description.setValue('O descriere care rămâne în formular.');
+      component.interpret();
+      http
+        .expectOne('/api/automata/interpret')
+        .flush({ error: 'Serviciul nu răspunde' }, { status, statusText: 'Error' });
+      expect(component.error()).toBe('Serviciul nu răspunde');
+      expect(component.description.value).toContain('rămâne în formular');
+      expect(component.automaton()).toBeNull();
+      expect(component.busy()).toBeNull();
+      component.interpret();
+      http.expectOne('/api/automata/interpret').flush(readyResponse());
+      expect(component.readyInterpretation()).not.toBeNull();
+    },
+  );
+
+  it('invalidates an interpreted and validated definition when the description changes', () => {
+    interpretResponse();
+    component.validate();
+    flushPreparation();
+    http.expectOne('/api/simulations/validate').flush({ valid: true });
+    expect(component.validated()).toBe(true);
+    component.description.setValue('O altă descriere');
+    expect(component.interpretation()).toBeNull();
+    expect(component.automaton()).toBeNull();
+    expect(component.validated()).toBe(false);
+    component.run();
+    http.expectNone('/api/simulations/prepare');
+  });
+
+  it('prevents duplicate actions during interpretation and cancels obsolete input', () => {
+    component.description.setValue('Prima descriere');
+    component.interpret();
+    component.interpret();
+    component.loadExample();
+    component.run();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#description').matches(':disabled')).toBe(true);
+    const pending = http.expectOne('/api/automata/interpret');
+    http.expectNone('/api/simulations/examples/game-of-life');
+    http.expectNone('/api/simulations/prepare');
+    component.description.setValue('O descriere nouă');
+    expect(pending.cancelled).toBe(true);
+    expect(component.busy()).toBeNull();
+    expect(component.automaton()).toBeNull();
+  });
+
+  it('cancels interpretation on page destruction', () => {
+    component.description.setValue('O descriere');
+    component.interpret();
+    const pending = http.expectOne('/api/automata/interpret');
+    fixture.destroy();
+    expect(pending.cancelled).toBe(true);
+  });
+
+  it('replaces interpretation results when an example is loaded', () => {
+    interpretResponse();
+    loadExample();
+    expect(component.interpretation()).toBeNull();
+    expect(component.configuration()).toEqual(request);
+    expect(component.dimensions()).toEqual({ rows: 1, columns: 1 });
+  });
+
+  it('renders interpretation text as text rather than markup', () => {
+    const response = readyResponse();
+    response.summary = '<img src=x onerror=alert(1)> descriere';
+    interpretResponse(response);
+    fixture.detectChanges();
+    const summary = fixture.nativeElement.querySelector('#interpretation-summary');
+    expect(summary.querySelector('img')).toBeNull();
+    expect(summary.textContent).toContain('<img src=x');
   });
 });

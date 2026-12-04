@@ -6,7 +6,7 @@ use axum::{
 };
 use backend::{
     api,
-    config::{db, state::AppState},
+    config::db,
     models::simulation::{SimulationRequest, StoredSimulation},
     simulator::run,
 };
@@ -115,7 +115,7 @@ fn every_example_validates_replays_and_has_the_same_final_state_without_history(
 #[tokio::test]
 async fn every_example_runs_through_the_api_and_round_trips_configuration_and_history_in_sqlite() {
     let pool = db::connect("sqlite::memory:").await.unwrap();
-    let app = api::router().with_state(AppState { db: pool.clone() });
+    let app = api::router().with_state(common::app_state(pool.clone()));
     for (name, source) in EXAMPLES {
         let example = app
             .clone()
@@ -210,7 +210,7 @@ async fn every_example_runs_through_the_api_and_round_trips_configuration_and_hi
 #[tokio::test]
 async fn unknown_example_returns_a_json_not_found_error() {
     let pool = db::connect("sqlite::memory:").await.unwrap();
-    let app = api::router().with_state(AppState { db: pool.clone() });
+    let app = api::router().with_state(common::app_state(pool.clone()));
     for name in ["missing", "traffic"] {
         let response = app
             .clone()

@@ -2,7 +2,11 @@ import { TestBed } from '@angular/core/testing';
 import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { SimulationsApi, simulationErrorMessage } from './simulations-api';
-import { SimulationRequest } from './simulation.models';
+import {
+  InterpretationResponse,
+  SimulationPreparationRequest,
+  SimulationRequest,
+} from './simulation.models';
 
 describe('SimulationsApi', () => {
   let service: SimulationsApi;
@@ -31,6 +35,72 @@ describe('SimulationsApi', () => {
 
   afterEach(() => http.verify());
 
+  it('posts the description and preserves all interpretation response variants', () => {
+    const responses: InterpretationResponse[] = [
+      {
+        status: 'ready',
+        summary: 'Test',
+        automaton: request.automaton,
+        initialization: { kind: 'random', cells: [{ type_id: 0, weight: 1 }], agents: [] },
+      },
+      { status: 'needs_clarification', questions: ['Ce vecinătate folosim?'] },
+      { status: 'unsupported', message: 'Regulă nesuportată' },
+    ];
+    for (const response of responses) {
+      service
+        .interpret({ description: '  O lume cu iarbă.  ' })
+        .subscribe((result) => expect(result).toEqual(response));
+      const call = http.expectOne('/api/automata/interpret');
+      expect(call.request.method).toBe('POST');
+      expect(call.request.body).toEqual({ description: '  O lume cu iarbă.  ' });
+      call.flush(response);
+    }
+  });
+
+  it('rejects interpreted fixed worlds with unsafe agent IDs', () => {
+    let message = '';
+    service.interpret({ description: 'Un agent' }).subscribe({
+      error: (error: unknown) => (message = simulationErrorMessage(error)),
+    });
+    http.expectOne('/api/automata/interpret').flush({
+      status: 'ready',
+      summary: 'Test',
+      automaton: request.automaton,
+      initialization: {
+        kind: 'fixed',
+        world: {
+          ...request.initial_world,
+          agents: [
+            {
+              id: Number.MAX_SAFE_INTEGER + 1,
+              position: { row: 0, col: 0 },
+              state: { type_id: 0, properties: {} },
+            },
+          ],
+        },
+      },
+    });
+    expect(message).toContain('9007199254740991');
+  });
+
+  it('rejects interpreted random agent counts that cannot be represented exactly', () => {
+    let message = '';
+    service.interpret({ description: 'Agenți' }).subscribe({
+      error: (error: unknown) => (message = simulationErrorMessage(error)),
+    });
+    http.expectOne('/api/automata/interpret').flush({
+      status: 'ready',
+      summary: 'Test',
+      automaton: request.automaton,
+      initialization: {
+        kind: 'random',
+        cells: [{ type_id: 0, weight: 1 }],
+        agents: [{ type_id: 0, count: Number.MAX_SAFE_INTEGER + 1 }],
+      },
+    });
+    expect(message).toContain('reprezentat exact');
+  });
+
   it('sends the list filters as query parameters', () => {
     service
       .list({ page: 2, page_size: 10, search: 'viață & apă', sort: 'name', order: 'asc' })
@@ -58,6 +128,89 @@ describe('SimulationsApi', () => {
       seed: 42,
       history: [{ generation: 0, world: request.initial_world }],
     });
+  });
+
+  it('posts initialization instructions and returns the prepared world from Rust', () => {
+    const preparation: SimulationPreparationRequest = {
+      automaton: request.automaton,
+      initialization: { kind: 'random', cells: [{ type_id: 0, weight: 1 }], agents: [] },
+      rows: 1,
+      columns: 1,
+      seed: 42,
+      save_history: true,
+    };
+    const prepared = { ...request, save_history: true };
+    service.prepare(preparation).subscribe((result) => expect(result).toEqual(prepared));
+    const call = http.expectOne('/api/simulations/prepare');
+    expect(call.request.method).toBe('POST');
+    expect(call.request.body).toEqual(preparation);
+    call.flush(prepared);
+  });
+
+  it('rejects unsafe seeds and fixed agent IDs before preparation', () => {
+    const preparation: SimulationPreparationRequest = {
+      automaton: request.automaton,
+      initialization: { kind: 'fixed', world: request.initial_world },
+      rows: 1,
+      columns: 1,
+      seed: 42,
+    };
+    const unsafeSeed = { ...preparation, seed: Number.MAX_SAFE_INTEGER + 1 };
+    const unsafeAgent = structuredClone(preparation);
+    unsafeAgent.initialization = {
+      kind: 'fixed',
+      world: {
+        ...request.initial_world,
+        agents: [
+          {
+            id: Number.MAX_SAFE_INTEGER + 1,
+            position: { row: 0, col: 0 },
+            state: { type_id: 0, properties: {} },
+          },
+        ],
+      },
+    };
+    for (const input of [unsafeSeed, unsafeAgent]) {
+      let message = '';
+      service.prepare(input).subscribe({
+        error: (error: unknown) => (message = simulationErrorMessage(error)),
+      });
+      expect(message).toContain('9007199254740991');
+      http.expectNone('/api/simulations/prepare');
+    }
+  });
+
+  it('rejects prepared worlds with unsafe seed or agent identifiers', () => {
+    const preparation: SimulationPreparationRequest = {
+      automaton: request.automaton,
+      initialization: { kind: 'fixed', world: request.initial_world },
+      rows: 1,
+      columns: 1,
+      seed: 42,
+    };
+    for (const prepared of [
+      { ...request, seed: Number.MAX_SAFE_INTEGER + 1 },
+      {
+        ...request,
+        initial_world: {
+          ...request.initial_world,
+          agents: [
+            {
+              id: Number.MAX_SAFE_INTEGER + 1,
+              position: { row: 0, col: 0 },
+              state: { type_id: 0, properties: {} },
+            },
+          ],
+        },
+      },
+    ]) {
+      let message = '';
+      service.prepare(preparation).subscribe({
+        error: (error: unknown) => (message = simulationErrorMessage(error)),
+      });
+      http.expectOne('/api/simulations/prepare').flush(prepared);
+      expect(message).toContain('9007199254740991');
+    }
   });
 
   it('uses the explicit generation number when fetching a snapshot', () => {
