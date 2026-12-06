@@ -167,6 +167,17 @@
             probabilistice. Același seed și aceeași configurație reproduc rezultatul.
           </p>
         </div>
+        <div>
+          <label for="save-history" class="flex items-center gap-2">
+            <input id="save-history" type="checkbox" formControlName="saveHistory" />
+            Păstrează generațiile intermediare
+          </label>
+          @if (!parameters.controls.saveHistory.value) {
+            <p class="mt-1 text-xs text-neutral-600 dark:text-neutral-400">
+              Se va păstra doar generația curentă. Pașii anteriori nu vor putea fi redeschiși.
+            </p>
+          }
+        </div>
         @if (configuration()) {
           <div>
             <label class="flex items-center gap-2">

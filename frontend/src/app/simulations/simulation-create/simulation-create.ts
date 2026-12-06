@@ -57,6 +57,7 @@ export class SimulationCreate {
   readonly maxSeed = Number.MAX_SAFE_INTEGER;
   readonly parameters = new FormGroup({
     randomize: new FormControl(true, { nonNullable: true }),
+    saveHistory: new FormControl(true, { nonNullable: true }),
     seed: new FormControl(0, {
       nonNullable: true,
       validators: [
@@ -135,7 +136,7 @@ export class SimulationCreate {
                 : { rows: 20, columns: 20 },
             );
             this.parameters.reset(
-              { seed: 42, randomize: response.initialization.kind === 'random' },
+              { seed: 42, randomize: response.initialization.kind === 'random', saveHistory: true },
               { emitEvent: false },
             );
           }
@@ -339,7 +340,7 @@ export class SimulationCreate {
         rows,
         columns,
         seed,
-        save_history: true,
+        save_history: this.parameters.controls.saveHistory.value,
       };
     } catch (error: unknown) {
       this.error.set(simulationErrorMessage(error));
@@ -396,6 +397,7 @@ export class SimulationCreate {
             {
               seed: configuration.seed,
               randomize: true,
+              saveHistory: configuration.save_history ?? true,
             },
             { emitEvent: false },
           );

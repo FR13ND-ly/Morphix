@@ -94,7 +94,11 @@ Nu se alege dinainte un număr de generații. „Înainte” afișează următoa
 salvată sau cere backendului să calculeze și să salveze una nouă. „Înapoi” consultă
 istoricul existent. Numărul total al pașilor nu are un plafon fix.
 La redeschiderea unei simulări, aceeași evoluție poate continua cu același seed.
-Interfața pregătește până la trei generații înaintea celei afișate, prin cereri
+La creare, „Păstrează generațiile intermediare” este activ implicit. Debifarea
+opțiunii transmite `save_history: false` și păstrează doar generația curentă.
+În acest mod nu se pregătesc pași în avans, iar pașii anteriori nu pot fi redeschiși.
+
+Când istoricul este activ, interfața pregătește până la trei generații înaintea celei afișate, prin cereri
 secvențiale. La avansare folosește imediat o generație disponibilă și completează
 rezerva în fundal. Pregătirea nu schimbă generația afișată și se oprește când
 rezerva este completă sau când pagina se închide. Generațiile pregătite sunt

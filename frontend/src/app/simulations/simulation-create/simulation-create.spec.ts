@@ -180,6 +180,39 @@ describe('SimulationCreate', () => {
     expect(obsolete.cancelled).toBe(true);
   });
 
+  it('lets the user disable intermediate history before validation and running', () => {
+    loadExample();
+    fixture.detectChanges();
+    const history: HTMLInputElement = fixture.nativeElement.querySelector('#save-history');
+    expect(history.checked).toBe(true);
+    history.checked = false;
+    history.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Se va păstra doar generația curentă');
+    component.validate();
+    const prepared = flushPreparation();
+    expect(prepared.save_history).toBe(false);
+    const validation = http.expectOne('/api/simulations/validate');
+    expect(validation.request.body.save_history).toBe(false);
+    validation.flush({ valid: true });
+    component.run();
+    flushPreparation();
+    const run = http.expectOne('/api/simulations/run');
+    expect(run.request.body.save_history).toBe(false);
+    run.flush({ error: 'Temporary error' }, { status: 500, statusText: 'Error' });
+  });
+
+  it('preserves the history setting supplied by an example', () => {
+    component.loadExample();
+    http
+      .expectOne('/api/simulations/examples/game-of-life')
+      .flush({ ...request, save_history: false });
+    fixture.detectChanges();
+    const history: HTMLInputElement = fixture.nativeElement.querySelector('#save-history');
+    expect(history.checked).toBe(false);
+    expect(component.parameters.controls.saveHistory.value).toBe(false);
+  });
+
   it('starts at generation zero with the edited seed and retains every future step', () => {
     loadExample();
     fixture.detectChanges();
@@ -388,6 +421,7 @@ describe('SimulationCreate', () => {
     expect(component.parameters.getRawValue()).toEqual({
       seed: 42,
       randomize: true,
+      saveHistory: true,
     });
     expect(component.configuration()).toEqual(request);
     expect(component.editingGrid()).toBe(false);
