@@ -19,9 +19,10 @@ schimbă în `proxy.conf.json`. La publicare, serverul web trebuie să facă ace
 redirecționare și să servească `index.html` pentru rutele aplicației.
 
 Pentru interpretarea descrierilor, pornește și serviciul Python din directorul
-`ai-service`, într-un terminal separat: `python app.py`. Acesta este momentan un
-mock: orice descriere validă primește același Game of Life. Pagina indică explicit
-această etapă. Exemplele de test pot fi folosite și când Python este oprit.
+`ai-service`, într-un terminal separat: `python app.py`. Parserul local acceptă
+descrieri controlate în română și engleză, documentate în [README](../README.md).
+Exemplele de test pot fi folosite și când Python este oprit. Pentru comparația
+NN pornește Python din mediul `experiments/.venv`, cu modelele L11 disponibile.
 
 ## Pagini
 
@@ -125,8 +126,7 @@ Grilele mari pot fi derulate în interiorul zonei de afișare.
 Cu `save_history: false` este disponibilă numai generația finală; interfața
 folosește numărul generației din răspuns, nu poziția ei în vector.
 Fiecare generație nouă se calculează în backend, prin `POST /simulations/{id}/step`.
-Butonul de avansare este dezactivat numai când utilizatorul a cerut o generație
-care încă se calculează; navigarea în istoricul disponibil rămâne activă.
+Controalele de navigare se dezactivează cât se calculează pașii ceruți.
 Indicatorul de calcul ocupă un loc fix lângă controale și nu deplasează grila.
 Erorile unei pregătiri opresc completarea automată, fără să schimbe grila; la
 cererea explicită a următorului pas, calculul poate fi reîncercat.
@@ -134,6 +134,21 @@ Simulările vechi cu `save_history: false` continuă numai la cerere, deoarece
 backendul lor păstrează doar ultima lume.
 Validarea statică nu garantează că toate valorile produse în timpul rulării
 vor fi valide.
+
+„Calculează pașii” avansează cu N față de cadrul afișat, refolosind cererea de
+pregătire deja pornită. Pașii se trimit succesiv, fără două scrieri concurente.
+Oprirea lasă cererea curentă să se încheie, apoi oprește lotul. Funcționează și
+fără păstrarea istoricului, fără limită cumulativă de generații.
+
+Secțiunea de analiză folosește N absolut, de la starea inițială, prin
+`POST /simulations/{id}/analyze`. Numără celule/agenți, caută tipare sau configurația
+completă afișată acum (inclusiv proprietăți/agenți) și prezintă
+dovezile de stabilizare/ciclu doar când sunt disponibile. Rezultatul poate fi
+previzualizat în aceeași grilă, fără modificarea rulării salvate. În previzualizare
+controalele de avansare sunt dezactivate; „Înapoi la simulare” revine la cadrele
+salvate. Comparația NN este opțională și afișează separat erorile/disponibilitatea.
+Pentru proprietăți numerice, selectorul de culoare folosește intervalul declarat
+al proprietății. Celulele fără acea proprietate păstrează culoarea tipului.
 
 „Șterge” deschide o confirmare în pagină; numai „Șterge definitiv” trimite
 `DELETE /simulations/{id}`. Ștergerea elimină simularea, istoricul și checkpoint-ul

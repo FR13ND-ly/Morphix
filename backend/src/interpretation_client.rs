@@ -1,6 +1,7 @@
 use std::{error::Error, time::Duration};
 
 use reqwest::{Client, Url, redirect::Policy};
+use serde::{Serialize, de::DeserializeOwned};
 
 use crate::models::interpretation::{InterpretationRequest, InterpretationResponse};
 
@@ -40,9 +41,38 @@ impl InterpretationClient {
         &self,
         request: &InterpretationRequest,
     ) -> Result<InterpretationResponse, InterpretationError> {
+        let result: InterpretationResponse = self.post(self.url.clone(), request).await?;
+        result
+            .validate()
+            .map_err(|_| InterpretationError::InvalidResponse)?;
+        Ok(result)
+    }
+
+    pub async fn predict(
+        &self,
+        automaton: &crate::models::automaton::AutomatonDefinition,
+        world: &crate::models::world::World,
+        steps: usize,
+    ) -> Result<crate::analysis::PredictionResponse, InterpretationError> {
+        let url = self
+            .url
+            .join("predict")
+            .map_err(|_| InterpretationError::InvalidResponse)?;
+        self.post(
+            url,
+            &serde_json::json!({"automaton":automaton,"world":world,"steps":steps}),
+        )
+        .await
+    }
+
+    async fn post<T: Serialize, R: DeserializeOwned>(
+        &self,
+        url: Url,
+        request: &T,
+    ) -> Result<R, InterpretationError> {
         let mut response = self
             .http
-            .post(self.url.clone())
+            .post(url)
             .json(request)
             .send()
             .await
@@ -62,12 +92,7 @@ impl InterpretationClient {
             }
             body.extend_from_slice(&chunk);
         }
-        let result: InterpretationResponse =
-            serde_json::from_slice(&body).map_err(|_| InterpretationError::InvalidResponse)?;
-        result
-            .validate()
-            .map_err(|_| InterpretationError::InvalidResponse)?;
-        Ok(result)
+        serde_json::from_slice(&body).map_err(|_| InterpretationError::InvalidResponse)
     }
 }
 

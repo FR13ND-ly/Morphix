@@ -1,47 +1,58 @@
-# morphix — serviciul Python de test
+# Morphix — serviciul Python local
 
-Acesta este un serviciu provizoriu pentru verificarea legăturii cu backendul Rust.
-Orice descriere validă primește același exemplu Game of Life, cu inițializare
-aleatorie de ponderi 7:3. Răspunsul și mesajul de pornire precizează explicit că
-descrierea nu este încă interpretată. Funcția `interpret()` va fi înlocuită ulterior
-cu implementarea modelului propriu.
+`app.py` expune parserul din `interpreter.py` și inferența NN din `predictor.py`.
+Nu apelează API-uri externe, LLM-uri sau agenți conversaționali, nici online, nici offline.
 
-Folosește biblioteca standard Python, fără instalarea unor pachete suplimentare.
-Exemplul este citit din `backend/examples/game-of-life.json`, în același proiect.
-
-Din directorul `ai-service`:
+Din rădăcina proiectului, pentru parser (doar biblioteca standard Python):
 
 ```powershell
-python app.py
+python ai-service/app.py
 ```
 
-Adresa implicită este `http://127.0.0.1:8000`. Se poate schimba cu
-`python app.py --host 127.0.0.1 --port 8001`.
-
-- `GET /health`: răspunde cu `{ "status": "ok", "mode": "mock" }`.
-- `POST /interpret`: primește numai `{ "description": "text" }` și întoarce
-  `status`, `summary`, `automaton`, `initialization` conform contractului Rust.
-
-Descrierile goale sau structurile incorecte primesc 422, JSON-ul incorect 400,
-alte tipuri de conținut 415 și cererile peste 256 KiB 413. Este necesar un
-`Content-Length`, trimis automat de clientul Rust.
-
-Backendul Rust folosește implicit
-`INTERPRETATION_URL=http://127.0.0.1:8000/interpret`, cu
-`INTERPRETATION_TIMEOUT_SECONDS=10`. Aceste variabile se pot seta în mediul
-backendului sau în fișierul său `.env`.
-
-Pentru a verifica legătura, cu ambele servicii pornite:
+Pentru parser și comparația cu modelele NN L11:
 
 ```powershell
-$body = @{ description = 'Un exemplu pentru verificarea conexiunii' } | ConvertTo-Json
-Invoke-RestMethod -Method Post `
-    -Uri 'http://127.0.0.1:3000/automata/interpret' `
-    -ContentType 'application/json; charset=utf-8' -Body $body
+python -m venv experiments/.venv
+./experiments/.venv/Scripts/python.exe -m pip install -r experiments/requirements.txt
+./experiments/.venv/Scripts/python.exe ai-service/app.py
 ```
 
-Testele pornesc un server separat pe un port liber:
+Modelele trebuie să existe în `experiments/results/game-of-life/model.pt` și
+`experiments/results/diffusion/model.pt`. Arhiva finală le include. Reantrenarea
+este explicată în `experiments/README.md`. Inferența folosește exclusiv CPU.
+Instalarea dependențelor necesită internet; execuția aplicației este locală.
+
+- `GET /health`: `{ "status": "ok", "mode": "local-parser" }`. Nu verifică modelele NN opționale.
+- `POST /interpret`: `{ "description": "Tipuri: gol, viu; Regula: dacă este gol, devine viu" }`.
+  Returnează `ready`, `needs_clarification` sau `unsupported`.
+- `POST /predict`: `{ "automaton": ..., "world": ..., "steps": 10 }`.
+  Returnează `{ "model": "L11 game-of-life", "world": ... }`.
+  Numai definițiile originale GoL și difuzie sunt acceptate, maximum 50 de pași
+  și 200000 de celule × pași. Modificarea regulilor face comparația indisponibilă.
+
+Parserul este determinist și acceptă un **limbaj natural controlat**, cu câmpuri
+și fraze documentate. Creează reguli pentru tipuri noi; nu este doar un selector
+al celor patru exemple. Nu interpretează orice formulare liberă. Un text necunoscut
+primește clarificări, fără înlocuire silențioasă cu un automat implicit.
+Ghidul complet, sintaxa și exemplele sunt în [README-ul proiectului](../README.md).
+
+Port implicit 8000, schimbabil prin `--host 127.0.0.1 --port 8001`.
+Rust folosește `INTERPRETATION_URL=http://127.0.0.1:8000/interpret`, timeout 10s.
+Adresa `/predict` este derivată în același director URL ca `/interpret`.
+
+Cererile au maximum 256 KiB și necesită `Content-Length` și `application/json`.
+Erori: 400 JSON incorect, 411 fără lungime, 413 corp prea mare, 415 alt tip de
+conținut, 422 structură/parametri incorecți, 503 model/dependențe NN indisponibile.
+Descrierile au maximum 20000 de caractere, 128 de propoziții, 64 de reguli,
+32 de offseturi, buget de cel mult 512 de noduri și adâncime 16. Expresiile
+aritmetice sunt compilate din AST cu o listă explicită de operații permise;
+textul utilizatorului nu este executat prin `eval`.
+
+Teste, din directorul `ai-service`:
 
 ```powershell
-python -m unittest -v
+../experiments/.venv/Scripts/python.exe -m unittest -v
 ```
+
+Fără PyTorch, numai testul de inferență este omis; parserul și HTTP rămân testabile.
+Testele HTTP folosesc un port liber și nu modifică serviciile deja pornite.

@@ -387,8 +387,10 @@ Pentru o demonstrație de aproximativ cinci minute:
 - **Ultimul minut:** arăți comparațiile cu cele două metode simple din raport,
   explici de ce urmărim și F1 și precizezi limitele experimentului.
 
-Interpretarea limbajului natural și analiza stabilizării/ciclurilor rămân module
-separate. Acest experiment acoperă datasetul de generații și experimentul NN din L11.
+Acest experiment acoperă datasetul de generații și NN-ul din L11, independent de
+server. Pe branch-ul final, parserul local este în `ai-service/interpreter.py`,
+analiza exactă în `backend/src/analysis.rs`, iar `ai-service/predictor.py` permite
+compararea acestor modele cu simulatorul, din interfață, fără agenți externi.
 
 ## Rezultatul rulării inițiale
 

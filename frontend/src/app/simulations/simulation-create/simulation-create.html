@@ -3,8 +3,8 @@
 <div class="max-w-xl">
   <p>Descrie lumea, tipurile de obiecte, regulile și cum vrei să înceapă simularea.</p>
   <p id="description-help" class="mt-2 text-sm text-neutral-600 dark:text-neutral-400">
-    Interpretarea este în testare: orice descriere validă primește momentan același exemplu Game of
-    Life.
+    Parser local în română sau engleză. Folosește propozițiile din ghid; formulările necunoscute cer
+    clarificări. Nu este necesar un serviciu AI extern.
   </p>
   <form [formGroup]="descriptionForm" (ngSubmit)="interpret()" class="mt-5">
     <fieldset [disabled]="busy() !== null">
@@ -17,11 +17,46 @@
         formControlName="description"
         aria-describedby="description-help"
         [attr.aria-invalid]="description.touched && !description.value.trim()"
-        placeholder="De exemplu: o pădure cu copaci și foc. Focul se transmite copacilor din vecinătate, iar celulele arse devin goale."
+        placeholder="Tipuri: gol, viu; Inițializare: gol 70%, viu 30%; Regula: dacă este gol și are exact 3 vecini viu, devine viu"
       ></textarea>
       <button type="submit" class="button button-primary mt-3">Interpretează descrierea</button>
     </fieldset>
   </form>
+
+  <details class="mt-4 text-sm">
+    <summary>Ghid pentru descriere</summary>
+    <p class="mt-3">
+      Separă propozițiile cu ; sau cu rânduri noi. Numele de tipuri și proprietăți sunt un singur
+      cuvânt. Poți începe și cu „Game of Life”, „Difuzie”, „Incendiu de pădure” sau „Ecosistem cu
+      agenți”.
+    </p>
+    <pre class="json-output whitespace-pre-wrap">
+Tipuri: gol, viu;
+Vecinătate: Moore;
+Margini: fixe gol;
+Inițializare: gol 70%, viu 30%;
+Regula: dacă este gol și are exact 3 vecini viu, devine viu;
+Regula: dacă este viu și (vecini(viu) &lt; 2 sau vecini(viu) &gt; 3), devine gol</pre>
+    <p class="mt-3">Valori continue și formule:</p>
+    <pre class="json-output whitespace-pre-wrap">
+Tipuri: apa;
+Proprietate temperatura pentru apa: implicit 0, minim 0, maxim 100, real;
+Vecinătate: von Neumann;
+Valori inițiale: temperatura între 0 și 100;
+Regula: dacă mereu, temperatura = (temperatura + suma_vecini(temperatura)) / 5</pre>
+    <p class="mt-3">Agenți mobili și probabilități:</p>
+    <pre class="json-output whitespace-pre-wrap">
+Tipuri: teren;
+Tipuri de agenți: mers;
+Agenți: mers 10 pe teren;
+Regula agent: dacă este mers, se deplasează aleatoriu într-un vecin liber cu probabilitate 80%</pre>
+    <p class="mt-3">
+      Implicit: vecinătate Moore, margini circulare, ponderi egale, probabilitate 1. Pentru o
+      matrice explicită: „Stare inițială: gol viu / viu gol”. Formulele acceptă +, -, *, /, **,
+      vecini(tip), suma_vecini(proprietate), agenti_vecini(tip). Condițiile acceptă și/sau,
+      paranteze și comparații. Detaliile și variantele în engleză sunt în README.
+    </p>
+  </details>
 
   @if (interpretation(); as result) {
     @if (result.status === 'needs_clarification') {

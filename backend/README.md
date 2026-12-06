@@ -56,9 +56,8 @@ Backendul expune aceleași patru exemple ca formularul de creare:
 | `diffusion.json` | Proprietăți numerice cu valori zecimale |
 | `artificial-ecosystem.json` | Agenți mobili, energie, captură și reproducere |
 
-Toate folosesc același evaluator de condiții, expresii și acțiuni. Alegerea unui
-exemplu este temporară: serviciul AI va genera ulterior definiția automatului și
-lumea inițială pornind de la un prompt.
+Toate folosesc același evaluator de condiții, expresii și acțiuni. Pe branch-ul
+final, parserul Python generează și definiții noi din descrieri controlate.
 
 `tests/catalog.rs` verifică aceste patru configurații. `tests/common/mod.rs`
 conține date compacte folosite exclusiv de teste pentru mecanismele motorului,
@@ -66,12 +65,10 @@ precum deplasarea, captura și transferul numeric între celule.
 
 ## Contractul de interpretare
 
-`src/models/interpretation.rs` definește datele pentru viitoarea legătură cu
-serviciul Python. Sunt implementate structurile, validarea lor și generatorul
-lumii în Rust, endpoint-ul de pregătire și legătura HTTP cu Python.
-Serviciul din `../ai-service` este momentan un mock: orice descriere validă primește
-același exemplu Game of Life, iar explicația spune că textul nu este încă interpretat.
-Implementarea modelului propriu urmează separat.
+`src/models/interpretation.rs` definește contractul cu serviciul Python.
+Parserul din `../ai-service/interpreter.py` compilează descrieri controlate în
+română/engleză în tipuri, reguli și inițializare. Nu apelează agenți sau API-uri
+externe. Sintaxa este în [README-ul proiectului](../README.md).
 
 - `InterpretationRequest` primește `description`, un text care nu poate fi gol.
 - `InterpretationResponse` are trei variante după câmpul `status`: `ready`
@@ -109,16 +106,16 @@ maximum 256 KiB de date primite, inclusiv când lipsește `Content-Length`.
 Răspunsul este deserializat strict și validat cu modelele existente înainte să fie
 returnat clientului. Detaliile erorilor interne ale serviciului nu sunt expuse.
 
-Pornirea mock-ului, într-un terminal separat, din `ai-service`:
+Pornirea parserului, într-un terminal separat, din `ai-service`:
 
 ```powershell
 python app.py
 ```
 
-Verificarea legăturii, cu backendul și mock-ul pornite:
+Verificarea legăturii, cu backendul și parserul pornite:
 
 ```powershell
-$body = @{ description = 'O lume cu celule vii și moarte' } | ConvertTo-Json
+$body = @{ description = 'Game of Life' } | ConvertTo-Json
 $interpretation = Invoke-RestMethod -Method Post `
     -Uri 'http://127.0.0.1:3000/automata/interpret' `
     -ContentType 'application/json; charset=utf-8' -Body $body
@@ -130,8 +127,8 @@ direct către `/simulations/prepare`, împreună cu dimensiunile și seed-ul ale
 Interpretarea și pregătirea nu scriu în SQLite; salvarea are loc la `/run`.
 Interfața Angular include formularul pentru descriere, afișează explicația și
 regulile, apoi trimite definiția și inițializarea primite la pregătire. Cele patru
-exemple rămân disponibile separat pentru testare. Modelul Python real urmează să
-înlocuiască răspunsul fix, fără schimbarea contractului HTTP.
+exemple rămân disponibile separat pentru testare. O propoziție necunoscută produce
+clarificări, fără alegerea silențioasă a unui exemplu implicit.
 
 ## Generarea lumii inițiale
 
@@ -172,6 +169,23 @@ este executată în Rust. Lumea deja salvată a unei simulări se reia din SQLit
   iar un răspuns HTTP nereușit, JSON invalid sau o configurație invalidă de la Python
   produce 502. Se păstrează răspunsurile JSON pentru 400, 413 și 415 la cereri invalide.
 - `GET /health`: verifică legătura cu baza de date; răspunde cu `ok` sau HTTP 503.
+- `POST /simulations/{id}/analyze`: primește `generation` (N absolut, 0..1000),
+  `type_id`, opțional `pattern` (matrice de ID-uri) sau `target_world` (lume completă)
+  și `compare_prediction`. Nu se combină cele două moduri de căutare.
+  Reface evoluția de la lumea inițială/seed, fără scrieri în DB și fără a necesita
+  istoricul intermediar. Întoarce lumea la N, număr celule/agenți, prima apariție a
+  tiparului/configurației și repetițiile găsite. Configurația completă include
+  proprietățile și agenții cu poziții/ID-uri/ordine, cu egalitate exactă.
+  Pentru evoluții deterministe fără nașteri,
+  o lume completă repetată dovedește ciclul; perioada 1 dovedește stabilizarea.
+  Pentru alegeri aleatorii sau nașteri nu se pretinde această dovadă. Absența
+  tiparului pentru tot viitorul este dovedită numai prin închiderea unui ciclu
+  determinist fără acel tipar; altfel se raportează doar intervalul 0..N.
+  Limite: 2000000 unități cumulate, 20000000 comparații estimate de tipar și 8 MiB
+  de stări serializate pentru repetiții (atingerea limitei este anunțată).
+  NN-ul opțional se compară cu răspunsul exact numai pentru definițiile originale
+  GoL/difuzie și N≤50. Eșecul NN nu invalidează răspunsul exact. Date invalide: 422;
+  simulare inexistentă: 404. Modulul este `src/analysis.rs`.
 - `GET /simulations`: listează simulările fără configurații și istorice complete.
   Parametri: `page` (implicit 1), `page_size` (implicit 20, maximum 100), `search`
   (fragment literal din nume), `sort` (`created_at`, `name`, `generations`) și
@@ -212,7 +226,7 @@ este executată în Rust. Lumea deja salvată a unei simulări se reia din SQLit
   generațiilor din lista simulărilor. O cerere pornită de la o generație depășită
   primește HTTP 409; un ID inexistent primește 404.
 
-Frontendul creează o simulare cu `generations: 0` și `save_history: true`, apoi
+Frontendul creează o simulare cu `generations: 0` și opțiunea `save_history` aleasă, apoi
 apelează `/step` la fiecare avansare dincolo de istoricul calculat. Acest flux nu
 are limita cumulativă de 1.000 de generații sau de 100.000 de unități de istoric:
 limita de stare/proprietăți se aplică unei singure lumi, iar istoricul rămâne în SQLite.

@@ -52,7 +52,7 @@
         Generația
         <select
           class="form-input w-20"
-          [disabled]="confirmingDelete() || deleting()"
+          [disabled]="preview() !== null || advancing() || confirmingDelete() || deleting()"
           (change)="changeFrame($event)"
           aria-label="Generația afișată"
         >
@@ -67,7 +67,13 @@
         class="button"
         type="button"
         aria-label="Generația anterioară"
-        [disabled]="selectedIndex() === 0 || confirmingDelete() || deleting()"
+        [disabled]="
+          preview() !== null ||
+          advancing() ||
+          selectedIndex() === 0 ||
+          confirmingDelete() ||
+          deleting()
+        "
         (click)="selectFrame(selectedIndex() - 1)"
       >
         ← Înapoi
@@ -76,7 +82,7 @@
         class="button"
         type="button"
         aria-label="Generația următoare"
-        [disabled]="advancing() || confirmingDelete() || deleting()"
+        [disabled]="preview() !== null || advancing() || confirmingDelete() || deleting()"
         (click)="next()"
       >
         Înainte →
@@ -96,6 +102,40 @@
         <span class="sr-only">{{ prefetching() ? 'Se pregătesc generații în avans.' : '' }}</span>
       </span>
     </nav>
+    @if (preview()) {
+      <p class="mb-4 text-sm" role="status">
+        Previzualizare din analiză: generația {{ snapshot.generation }}. Simularea salvată nu a fost
+        modificată.
+        <button type="button" class="button ml-2" (click)="returnToSaved()">
+          Înapoi la simulare
+        </button>
+      </p>
+    }
+    <div class="mb-4 flex flex-wrap items-end gap-2.5">
+      <label class="text-sm"
+        >Pași înainte
+        <input
+          aria-label="Număr de pași"
+          class="form-input ml-2 w-24"
+          type="number"
+          min="1"
+          step="1"
+          [formControl]="bulkCount"
+        />
+      </label>
+      <button
+        type="button"
+        class="button"
+        [disabled]="preview() !== null || advancing() || confirmingDelete() || deleting()"
+        (click)="advanceMany()"
+      >
+        Calculează pașii
+      </button>
+      @if (bulkTarget() !== null) {
+        <span class="text-sm" role="status">Până la generația {{ bulkTarget() }}</span>
+        <button type="button" class="button" (click)="stopAdvance()">Oprește</button>
+      }
+    </div>
     @if (stepError()) {
       <p class="status-message status-error mb-4" role="alert">{{ stepError() }}</p>
     }
@@ -107,6 +147,27 @@
 
     <div class="grid items-start gap-7 sm:grid-cols-[minmax(0,360px)_minmax(0,1fr)]">
       <div class="min-w-0">
+        @if (propertyNames().length > 0) {
+          <label class="mb-3 block text-sm"
+            >Culoare
+            <select
+              class="form-input ml-2"
+              [formControl]="colorProperty"
+              aria-label="Proprietate afișată"
+            >
+              <option value="">Tipul celulei</option>
+              @for (name of propertyNames(); track name) {
+                <option [value]="name">{{ name }}</option>
+              }
+            </select>
+          </label>
+          @if (colorProperty.value) {
+            <p class="mb-2 text-xs text-neutral-500">
+              Deschis = minimul declarat, închis = maximul declarat. Celulele fără această
+              proprietate păstrează culoarea tipului.
+            </p>
+          }
+        }
         <div class="max-h-[32rem] overflow-auto">
           <div
             class="grid gap-px border border-neutral-300 bg-neutral-300 dark:border-neutral-600 dark:bg-neutral-600"
@@ -122,7 +183,7 @@
                 <button
                   type="button"
                   class="world-cell"
-                  [style.background-color]="typeColor(cell.type_id)"
+                  [style.background-color]="cellColor(cell)"
                   [attr.aria-label]="
                     'Celula ' + rowIndex + ', ' + colIndex + ': ' + typeName(cell.type_id)
                   "
@@ -239,6 +300,157 @@
   } @else {
     <p class="status-message">Simularea nu conține generații salvate.</p>
   }
+
+  <section
+    class="mt-8 border-t border-neutral-300 pt-5 dark:border-neutral-700"
+    aria-label="Analiza simulării"
+  >
+    <h2 class="text-base font-semibold">Întrebări despre simulare</h2>
+    <p class="mt-2 text-sm text-neutral-600 dark:text-neutral-400">
+      Analiza reface evoluția de la starea inițială și seed, fără să schimbe rularea salvată. N este
+      o generație absolută. Verificarea se oprește la N (maximum 1000 per analiză).
+    </p>
+    <form class="mt-4 space-y-3" [formGroup]="analysisForm" (ngSubmit)="analyze()">
+      <fieldset [disabled]="analyzing() || confirmingDelete() || deleting()" class="space-y-3">
+        <legend class="sr-only">Parametrii analizei</legend>
+        <div class="flex flex-wrap gap-4">
+          <label class="text-sm"
+            >Generația N
+            <input
+              class="form-input ml-2 w-24"
+              aria-label="Generația pentru analiză"
+              type="number"
+              min="0"
+              max="1000"
+              step="1"
+              formControlName="generation"
+          /></label>
+          <label class="text-sm"
+            >Numără tipul
+            <select class="form-input ml-2" formControlName="type_id" aria-label="Tipul numărat">
+              @for (type of saved.request.automaton.object_types; track type.id) {
+                <option [ngValue]="type.id">{{ type.id }} — {{ type.name }}</option>
+              }
+            </select>
+          </label>
+        </div>
+        <label class="block text-sm"
+          >Tipar de căutat (opțional, ID-uri de celule)
+          <input
+            class="form-input mt-2 w-full max-w-md"
+            formControlName="pattern"
+            placeholder="0 1 / 1 0"
+            aria-describedby="pattern-help"
+          />
+        </label>
+        <p id="pattern-help" class="text-xs text-neutral-500">
+          Separă rândurile cu /. Caută un dreptunghi în interiorul grilei, în generațiile 0…N.
+          Proprietățile și agenții nu intră în tipar.
+        </p>
+        <label class="flex items-center gap-2 text-sm"
+          ><input type="checkbox" formControlName="use_current_world" />Caută configurația completă
+          afișată acum, în loc de tipar</label
+        >
+        <p class="text-xs text-neutral-500">
+          Configurația completă include grila, valorile numerice și agenții cu poziții și ID-uri.
+          Compararea este exactă, fără toleranță numerică.
+        </p>
+        <label class="flex items-center gap-2 text-sm"
+          ><input type="checkbox" formControlName="compare_prediction" />Compară și cu NN-ul L11
+          (GoL sau difuzie originală, N ≤ 50)</label
+        >
+        <button class="button" type="submit">
+          {{ analyzing() ? 'Se analizează…' : 'Analizează' }}
+        </button>
+      </fieldset>
+    </form>
+    @if (analysisError()) {
+      <p class="status-message status-error" role="alert">{{ analysisError() }}</p>
+    }
+    @if (analysis(); as result) {
+      <div class="mt-4 space-y-2 text-sm" aria-live="polite">
+        <p>
+          La generația {{ result.generation }}: {{ result.cell_count }} celule și
+          {{ result.agent_count }} agenți de tip „{{ typeName(result.type_id) }}”.
+        </p>
+        <button
+          class="button"
+          type="button"
+          [disabled]="bulkTarget() !== null || confirmingDelete() || deleting()"
+          (click)="showAnalysis()"
+        >
+          Vezi starea la N
+        </button>
+        @if (result.stable_from !== null) {
+          <p>Stabilizare dovedită de la generația {{ result.stable_from }}.</p>
+        } @else {
+          <p>Stabilizarea nu a fost dovedită în intervalul 0…{{ result.generation }}.</p>
+        }
+        @if (result.repetition; as repeat) {
+          <p>
+            {{
+              repeat.proven_cycle ? 'Ciclu dovedit' : 'Repetare observată, fără dovadă de ciclu'
+            }}: generațiile {{ repeat.first_generation }} și {{ repeat.repeated_generation }},
+            perioadă {{ repeat.period }}.
+          </p>
+        } @else {
+          <p>Nu a fost observată o stare repetată în căutarea efectuată.</p>
+        }
+        @if (!result.deterministic) {
+          <p class="text-neutral-500">
+            Există probabilități, alegeri aleatorii sau nașteri de agenți. O repetare a grilei nu
+            dovedește evoluția viitoare.
+          </p>
+        }
+        @if (!result.repetition_search_complete) {
+          <p class="text-neutral-500">
+            Stările păstrate pentru căutarea repetițiilor au atins 8 MiB; căutarea lor este
+            incompletă.
+          </p>
+        }
+        @if (result.pattern; as pattern) {
+          @if (pattern.found_at !== null) {
+            <p>
+              {{ pattern.full_configuration ? 'Configurație găsită' : 'Tipar găsit' }} prima dată la
+              generația {{ pattern.found_at }}
+              @if (pattern.position; as position) {
+                , poziția ({{ position.row }}, {{ position.col }})
+              }
+              .
+            </p>
+          } @else if (pattern.absence_proven) {
+            <p>
+              {{
+                pattern.full_configuration ? 'Configurația nu va apărea' : 'Tiparul nu va apărea'
+              }}: evoluția deterministă a intrat într-un ciclu fără configurația căutată.
+            </p>
+          } @else {
+            <p>
+              {{
+                pattern.full_configuration ? 'Configurația nu a apărut' : 'Tiparul nu a apărut'
+              }}
+              în generațiile 0…{{ result.generation }}. Nu rezultă că nu va apărea ulterior.
+            </p>
+          }
+        }
+        @if (result.prediction; as prediction) {
+          <p>
+            {{ prediction.model }}: {{ prediction.mismatched_cells }} tipuri de celule diferite față
+            de simularea exactă.
+            @if (prediction.mean_absolute_error !== null) {
+              Eroare medie absolută a proprietății: {{ prediction.mean_absolute_error }}.
+            }
+            Predicția NN este aproximativă și nu dovedește stabilizarea sau ciclurile.
+          </p>
+        }
+        @if (result.prediction_error) {
+          <p class="text-neutral-500">
+            {{ result.prediction_error }} Rezultatele exacte de mai sus rămân valabile.
+          </p>
+        }
+      </div>
+    }
+  </section>
 
   <details class="mt-6">
     <summary class="text-sm text-neutral-600 dark:text-neutral-400">

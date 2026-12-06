@@ -4,7 +4,7 @@ import threading
 import unittest
 from http.server import ThreadingHTTPServer
 
-from app import EXAMPLE_PATH, MAX_REQUEST_BYTES, InterpretationHandler
+from app import MAX_REQUEST_BYTES, InterpretationHandler
 
 
 class InterpretationServiceTests(unittest.TestCase):
@@ -30,30 +30,35 @@ class InterpretationServiceTests(unittest.TestCase):
         finally:
             connection.close()
 
-    def test_health_identifies_the_mock_service(self):
+    def test_health_identifies_the_local_service(self):
         connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=2)
         try:
             connection.request("GET", "/health")
             response = connection.getresponse()
             self.assertEqual(response.status, 200)
-            self.assertEqual(json.loads(response.read()), {"status": "ok", "mode": "mock"})
+            self.assertEqual(json.loads(response.read()), {"status": "ok", "mode": "local-parser"})
         finally:
             connection.close()
 
-    def test_valid_descriptions_return_the_same_explicit_test_response(self):
+    def test_descriptions_compile_to_different_models(self):
         responses = []
-        for description in ["Un ecosistem cu iepuri și vulpi", "Game of Life"]:
+        for description in ["Ecosistem cu agenți", "Game of Life"]:
             body = json.dumps({"description": description}, ensure_ascii=False).encode("utf-8")
             status, response = self.request(body)
             self.assertEqual(status, 200)
             self.assertEqual(response["status"], "ready")
-            self.assertIn("test", response["summary"])
             self.assertEqual(response["initialization"]["kind"], "random")
-            self.assertEqual(response["initialization"]["agents"], [])
             responses.append(response)
-        self.assertEqual(responses[0], responses[1])
-        example = json.loads(EXAMPLE_PATH.read_text(encoding="utf-8"))
-        self.assertEqual(responses[0]["automaton"], example["automaton"])
+        self.assertNotEqual(responses[0]["automaton"], responses[1]["automaton"])
+        self.assertTrue(responses[0]["initialization"]["agents"])
+        status, response = self.request(b'{"description":"unknown behavior"}')
+        self.assertEqual(status, 200)
+        self.assertEqual(response["status"], "needs_clarification")
+
+    def test_prediction_validation_is_exposed(self):
+        status, result = self.request(b'{}', path="/predict")
+        self.assertEqual(status, 422)
+        self.assertIn("error", result)
 
     def test_rejects_empty_missing_non_text_and_extra_fields(self):
         for payload in [{}, [], {"description": " \n "}, {"description": 12},

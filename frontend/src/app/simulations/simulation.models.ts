@@ -213,3 +213,40 @@ export interface SimulationListResponse {
   page: number;
   page_size: number;
 }
+
+export interface AnalysisRequest {
+  generation: number;
+  type_id: number;
+  pattern?: number[][];
+  target_world?: World;
+  compare_prediction: boolean;
+}
+
+export interface AnalysisResponse {
+  generation: number;
+  world: World;
+  type_id: number;
+  cell_count: number;
+  agent_count: number;
+  deterministic: boolean;
+  stable_from: number | null;
+  repetition: {
+    first_generation: number;
+    repeated_generation: number;
+    period: number;
+    proven_cycle: boolean;
+  } | null;
+  repetition_search_complete: boolean;
+  pattern: {
+    full_configuration?: boolean;
+    found_at: number | null;
+    position: Position | null;
+    absence_proven: boolean;
+  } | null;
+  prediction: {
+    model: string;
+    mismatched_cells: number;
+    mean_absolute_error: number | null;
+  } | null;
+  prediction_error: string | null;
+}

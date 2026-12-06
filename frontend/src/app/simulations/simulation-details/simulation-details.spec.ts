@@ -4,7 +4,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
 import { BehaviorSubject } from 'rxjs';
 import { vi } from 'vitest';
-import { StoredSimulation } from '../simulation.models';
+import { AnalysisResponse, StoredSimulation } from '../simulation.models';
 import { SimulationDetails } from './simulation-details';
 
 describe('SimulationDetails', () => {
@@ -354,5 +354,200 @@ describe('SimulationDetails', () => {
     http
       .expectOne((request) => request.method === 'DELETE')
       .flush(null, { status: 204, statusText: 'No Content' });
+  });
+
+  it('calculates N steps through the existing in-flight request without duplicate writes', () => {
+    http.expectOne('/api/simulations/7').flush(saved);
+    const pending = http.expectOne('/api/simulations/7/step');
+    component.bulkCount.setValue(4);
+    component.advanceMany();
+    component.advanceMany();
+    expect(component.bulkTarget()).toBe(4);
+    http.expectNone('/api/simulations/7/step');
+    pending.flush({ generation: 2, world: saved.request.initial_world });
+    for (let generation = 2; generation < 4; generation++) {
+      const step = http.expectOne('/api/simulations/7/step');
+      expect(step.request.body).toEqual({ generation });
+      step.flush({ generation: generation + 1, world: saved.request.initial_world });
+    }
+    expect(component.generation()?.generation).toBe(4);
+    expect(component.bulkTarget()).toBeNull();
+    expect(component.advancing()).toBe(false);
+  });
+
+  it('calculates N steps without keeping intermediate worlds', () => {
+    saved.request.save_history = false;
+    saved.history = [saved.history[1]];
+    http.expectOne('/api/simulations/7').flush(saved);
+    component.bulkCount.setValue(3);
+    component.advanceMany();
+    for (let generation = 1; generation < 4; generation++) {
+      const step = http.expectOne('/api/simulations/7/step');
+      expect(step.request.body).toEqual({ generation });
+      step.flush({ generation: generation + 1, world: saved.request.initial_world });
+    }
+    expect(component.generation()?.generation).toBe(4);
+    expect(component.simulation()?.history.length).toBe(1);
+    expect(component.advancing()).toBe(false);
+    http.expectNone('/api/simulations/7/step');
+  });
+
+  it('stops a batch after the current request and allows retry after an error', () => {
+    http.expectOne('/api/simulations/7').flush(saved);
+    component.bulkCount.setValue(10);
+    component.advanceMany();
+    const pending = http.expectOne('/api/simulations/7/step');
+    component.stopAdvance();
+    pending.flush({ generation: 2, world: saved.request.initial_world });
+    http.expectNone('/api/simulations/7/step');
+    expect(component.bulkTarget()).toBeNull();
+    expect(component.generation()?.generation).toBe(1);
+    component.advanceMany();
+    http
+      .expectOne('/api/simulations/7/step')
+      .flush({ error: 'Conflict' }, { status: 409, statusText: 'Conflict' });
+    expect(component.advancing()).toBe(false);
+    expect(component.bulkTarget()).toBeNull();
+    expect(component.stepError()).toBe('Conflict');
+  });
+
+  it('rejects invalid batch sizes before writing', () => {
+    saved.request.save_history = false;
+    saved.history = [saved.history[1]];
+    http.expectOne('/api/simulations/7').flush(saved);
+    for (const value of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      component.bulkCount.setValue(value);
+      component.advanceMany();
+      expect(component.stepError()).toContain('întreg pozitiv');
+    }
+    http.expectNone('/api/simulations/7/step');
+  });
+
+  function analysisResult(): AnalysisResponse {
+    return {
+      generation: 10,
+      world: { cells: [[{ type_id: 0, properties: {} }]], agents: [] },
+      type_id: 0,
+      cell_count: 1,
+      agent_count: 0,
+      deterministic: true,
+      stable_from: 0,
+      repetition: { first_generation: 0, repeated_generation: 1, period: 1, proven_cycle: true },
+      repetition_search_complete: true,
+      pattern: { found_at: 0, position: { row: 0, col: 0 }, absence_proven: false },
+      prediction: null,
+      prediction_error: null,
+    };
+  }
+
+  it('analyzes from the original world and previews N without advancing the stored run', () => {
+    http.expectOne('/api/simulations/7').flush(saved);
+    const pending = http.expectOne('/api/simulations/7/step');
+    component.analysisForm.patchValue({ generation: 10, pattern: '0', compare_prediction: true });
+    component.analyze();
+    component.analyze();
+    const analysis = http.expectOne('/api/simulations/7/analyze');
+    expect(analysis.request.body).toEqual({
+      generation: 10,
+      type_id: 0,
+      pattern: [[0]],
+      compare_prediction: true,
+    });
+    analysis.flush(analysisResult());
+    expect(component.simulation()?.request.generations).toBe(1);
+    component.showAnalysis();
+    expect(component.generation()?.generation).toBe(10);
+    pending.flush({ generation: 2, world: saved.request.initial_world });
+    http.expectNone('/api/simulations/7/step');
+    component.next();
+    expect(component.generation()?.generation).toBe(10);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Stabilizare dovedită de la generația 0');
+    component.returnToSaved();
+    expect(component.generation()?.generation).toBe(0);
+    expect(component.simulation()?.request.generations).toBe(2);
+  });
+
+  it('reports bounded random results without claiming a proof', () => {
+    http.expectOne('/api/simulations/7').flush(saved);
+    const result = analysisResult();
+    result.deterministic = false;
+    result.stable_from = null;
+    result.repetition!.proven_cycle = false;
+    result.pattern = { found_at: null, position: null, absence_proven: false };
+    result.prediction_error = 'Model unavailable';
+    component.analysis.set(result);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Repetare observată, fără dovadă de ciclu');
+    expect(fixture.nativeElement.textContent).toContain('Nu rezultă că nu va apărea ulterior');
+    expect(fixture.nativeElement.textContent).toContain('Model unavailable');
+  });
+
+  it('validates analysis inputs and keeps the original grid after errors', () => {
+    http.expectOne('/api/simulations/7').flush(saved);
+    component.analysisForm.controls.generation.setValue(1001);
+    component.analyze();
+    http.expectNone('/api/simulations/7/analyze');
+    component.analysisForm.patchValue({ generation: 10, pattern: '0 1 / 0' });
+    component.analyze();
+    expect(component.analysisError()).toContain('rânduri egale');
+    component.analysisForm.controls.pattern.setValue('');
+    component.analyze();
+    http
+      .expectOne('/api/simulations/7/analyze')
+      .flush({ error: 'Budget exceeded' }, { status: 422, statusText: 'Invalid' });
+    expect(component.analysisError()).toBe('Budget exceeded');
+    expect(component.analyzing()).toBe(false);
+    expect(component.generation()?.generation).toBe(0);
+  });
+
+  it('cancels obsolete analysis on navigation and on deletion confirmation', () => {
+    http.expectOne('/api/simulations/7').flush(saved);
+    component.analyze();
+    const obsolete = http.expectOne('/api/simulations/7/analyze');
+    params.next(convertToParamMap({ id: '8' }));
+    expect(obsolete.cancelled).toBe(true);
+    http.expectOne('/api/simulations/8').flush({ ...saved, id: 8 });
+    component.analyze();
+    const deleting = http.expectOne('/api/simulations/8/analyze');
+    component.askDelete();
+    expect(deleting.cancelled).toBe(true);
+    expect(component.analyzing()).toBe(false);
+  });
+
+  it('colors continuous properties by their declared range', () => {
+    saved.request.automaton.object_types[0].properties = {
+      heat: { min_value: 0, max_value: 100, default_value: 0, integer_only: false },
+    };
+    http.expectOne('/api/simulations/7').flush(saved);
+    component.colorProperty.setValue('heat');
+    expect(component.cellColor({ type_id: 0, properties: { heat: 0 } })).not.toBe(
+      component.cellColor({ type_id: 0, properties: { heat: 100 } }),
+    );
+    expect(component.cellColor({ type_id: 0, properties: {} })).toBe(component.typeColor(0));
+  });
+
+  it('can search the complete displayed world without a JSON editor', () => {
+    http.expectOne('/api/simulations/7').flush(saved);
+    component.selectFrame(1);
+    component.analysisForm.patchValue({ generation: 10, use_current_world: true });
+    component.analyze();
+    const request = http.expectOne('/api/simulations/7/analyze');
+    expect(request.request.body.target_world).toEqual(saved.history[1].world);
+    expect(request.request.body.pattern).toBeUndefined();
+    const result = analysisResult();
+    result.pattern = {
+      full_configuration: true,
+      found_at: 1,
+      position: null,
+      absence_proven: false,
+    };
+    request.flush(result);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Configurație găsită prima dată');
+    component.analysisForm.controls.pattern.setValue('0');
+    component.analyze();
+    http.expectNone('/api/simulations/7/analyze');
+    expect(component.analysisError()).toContain('fără a le combina');
   });
 });

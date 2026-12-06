@@ -102,7 +102,7 @@ describe('SimulationCreate', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('input[type="file"]')).toBeNull();
     expect(fixture.nativeElement.querySelector('textarea#description')).not.toBeNull();
-    expect(fixture.nativeElement.textContent).toContain('primește momentan același exemplu');
+    expect(fixture.nativeElement.textContent).toContain('Parser local în română sau engleză');
     expect(component.configuration()).toBeNull();
     component.run();
     component.validate();

@@ -2,6 +2,8 @@ import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http'
 import { inject, Injectable } from '@angular/core';
 import { defer, map } from 'rxjs';
 import {
+  AnalysisRequest,
+  AnalysisResponse,
   InterpretationRequest,
   InterpretationResponse,
   SimulationGeneration,
@@ -99,6 +101,18 @@ export class SimulationsApi {
 
   delete(id: number) {
     return this.http.delete<void>(`${this.url}/${id}`);
+  }
+
+  analyze(id: number, request: AnalysisRequest) {
+    return defer(() => {
+      if (request.target_world) checkWorldIntegers(request.target_world);
+      return this.http.post<AnalysisResponse>(`${this.url}/${id}/analyze`, request);
+    }).pipe(
+      map((result) => {
+        checkWorldIntegers(result.world);
+        return result;
+      }),
+    );
   }
 
   prepare(request: SimulationPreparationRequest) {

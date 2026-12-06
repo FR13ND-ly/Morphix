@@ -9,6 +9,7 @@ use axum::{
 };
 
 use crate::{
+    analysis::{self, AnalysisRequest, AnalysisResponse},
     config::state::AppState,
     interpretation_client::InterpretationError,
     models::{
@@ -37,11 +38,56 @@ pub fn router() -> Router<AppState> {
             get(get_simulation).delete(delete_simulation),
         )
         .route("/simulations/{id}/step", post(step_simulation))
+        .route("/simulations/{id}/analyze", post(analyze_simulation))
         .route(
             "/simulations/{id}/generations/{generation}",
             get(get_generation),
         )
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES))
+}
+
+async fn analyze_simulation(
+    State(state): State<AppState>,
+    path: Result<Path<i64>, PathRejection>,
+    payload: Result<Json<AnalysisRequest>, JsonRejection>,
+) -> Result<Json<AnalysisResponse>, (StatusCode, Json<ErrorResponse>)> {
+    let Path(id) = path.map_err(|error| error_response(error.status(), error.body_text()))?;
+    let Json(query) = payload.map_err(|error| error_response(error.status(), error.body_text()))?;
+    let stored = simulation_store::get_step(&state.db, id)
+        .await
+        .map_err(storage_error)?
+        .ok_or_else(|| error_response(StatusCode::NOT_FOUND, "Simulation not found".into()))?;
+    let prediction_input = query.compare_prediction.then(|| {
+        (
+            stored.request.automaton.clone(),
+            stored.request.initial_world.clone(),
+            query.generation,
+        )
+    });
+    let mut result =
+        tokio::task::spawn_blocking(move || analysis::analyze(&stored.request, &query))
+            .await
+            .map_err(|_| {
+                error_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Analysis worker could not complete".into(),
+                )
+            })?
+            .map_err(|error| error_response(StatusCode::UNPROCESSABLE_ENTITY, error))?;
+    if let Some((automaton, world, steps)) = prediction_input {
+        if steps > 50 {
+            result.prediction_error = Some("Comparația NN acceptă cel mult 50 de pași.".into());
+        } else {
+            match state.interpreter.predict(&automaton, &world, steps).await {
+                Ok(prediction) => match analysis::compare(&result, prediction) {
+                    Ok(comparison) => result.prediction = Some(comparison),
+                    Err(error) => result.prediction_error = Some(error),
+                },
+                Err(_) => result.prediction_error = Some("Comparația NN nu este disponibilă. Pornește serviciul Python cu PyTorch și modelele L11; sunt acceptate doar definițiile originale Game of Life și difuzie.".into()),
+            }
+        }
+    }
+    Ok(Json(result))
 }
 
 async fn interpret_automaton(

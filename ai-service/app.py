@@ -1,38 +1,24 @@
-"""Temporary HTTP service for testing the Rust/Python contract."""
+"""Local description compiler and optional dedicated NN inference service."""
 
 import argparse
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
+from interpreter import interpret
+from predictor import predict
 
 
 MAX_REQUEST_BYTES = 256 * 1024
-EXAMPLE_PATH = Path(__file__).resolve().parents[1] / "backend/examples/game-of-life.json"
-
-
-def interpret(_description: str) -> dict:
-    example = json.loads(EXAMPLE_PATH.read_text(encoding="utf-8"))
-    return {
-        "status": "ready",
-        "summary": "Răspuns de test: Game of Life. Descrierea nu este încă interpretată.",
-        "automaton": example["automaton"],
-        "initialization": {
-            "kind": "random",
-            "cells": [{"type_id": 0, "weight": 7}, {"type_id": 1, "weight": 3}],
-            "agents": [],
-        },
-    }
 
 
 class InterpretationHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/health":
-            self.send_json(200, {"status": "ok", "mode": "mock"})
+            self.send_json(200, {"status": "ok", "mode": "local-parser"})
         else:
             self.send_json(404, {"error": "Endpoint not found"})
 
     def do_POST(self):
-        if self.path != "/interpret":
+        if self.path not in ("/interpret", "/predict"):
             self.send_json(404, {"error": "Endpoint not found"})
             return
         content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip()
@@ -58,6 +44,16 @@ class InterpretationHandler(BaseHTTPRequestHandler):
         except (UnicodeDecodeError, json.JSONDecodeError):
             self.send_json(400, {"error": "Invalid JSON body"})
             return
+        if self.path == "/predict":
+            try:
+                result = predict(payload)
+            except ValueError as error:
+                self.send_json(422, {"error": str(error)})
+            except (ImportError, OSError, RuntimeError, KeyError) as error:
+                self.send_json(503, {"error": f"Modelul NN nu este disponibil: {error}"})
+            else:
+                self.send_json(200, result)
+            return
         if not isinstance(payload, dict) or set(payload) != {"description"}:
             self.send_json(422, {"error": "Expected only the description field"})
             return
@@ -80,13 +76,12 @@ class InterpretationHandler(BaseHTTPRequestHandler):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Morphix mock interpretation service")
+    parser = argparse.ArgumentParser(description="Morphix local interpretation and NN service")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
     with ThreadingHTTPServer((args.host, args.port), InterpretationHandler) as server:
-        print(f"Mock interpreter listening on http://{args.host}:{server.server_port}", flush=True)
-        print("Every valid description returns the same Game of Life example.", flush=True)
+        print(f"Morphix local service: http://{args.host}:{server.server_port}", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
