@@ -14,6 +14,7 @@ import {
 } from '../simulation.models';
 import { WorldInitializer } from '../world-initializer';
 import { RuleSummaryPipe } from '../rule-summary-pipe';
+import { DESCRIPTION_EXAMPLES, DescriptionExample } from '../description-examples';
 
 @Component({
   imports: [ReactiveFormsModule, RuleSummaryPipe, KeyValuePipe],
@@ -98,7 +99,9 @@ export class SimulationCreate {
     { id: 'forest-fire', name: 'Incendiu de pădure' },
     { id: 'diffusion', name: 'Difuzie' },
     { id: 'artificial-ecosystem', name: 'Ecosistem cu agenți' },
+    { id: 'rule-30', name: 'Rule 30' },
   ];
+  readonly descriptionExamples = DESCRIPTION_EXAMPLES;
 
   constructor() {
     this.destroyRef.onDestroy(() => this.requestSubscription?.unsubscribe());
@@ -143,6 +146,13 @@ export class SimulationCreate {
         },
         error: (error: unknown) => this.error.set(simulationErrorMessage(error)),
       });
+  }
+
+  /** Fills the description with a ready example and interprets it, as a user would. */
+  useDescription(example: DescriptionExample) {
+    if (this.busy()) return;
+    this.description.setValue(example.text);
+    this.interpret();
   }
 
   loadExample() {

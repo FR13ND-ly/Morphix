@@ -110,6 +110,19 @@ describe('SimulationCreate', () => {
     http.expectNone('/api/simulations/validate');
   });
 
+  it('fills a ready description and interprets it with one click', () => {
+    fixture.detectChanges();
+    const buttons = [...fixture.nativeElement.querySelectorAll('section button')] as HTMLButtonElement[];
+    const rule30 = buttons.find((button) => button.textContent?.trim() === 'Rule 30')!;
+    expect(buttons.length).toBe(component.descriptionExamples.length);
+    rule30.click();
+    const call = http.expectOne('/api/automata/interpret');
+    expect(call.request.body.description).toContain('Vecinătate: (0,-1),(0,1)');
+    expect(component.description.value).toBe(call.request.body.description);
+    call.flush(readyResponse());
+    expect(component.readyInterpretation()).not.toBeNull();
+  });
+
   it('loads an example and shows its name and run parameters', () => {
     loadExample();
     fixture.detectChanges();

@@ -6,14 +6,31 @@
     Parser local în română sau engleză. Folosește propozițiile din ghid; formulările necunoscute cer
     clarificări. Nu este necesar un serviciu AI extern.
   </p>
+  <section class="mt-5" aria-labelledby="quick-examples-title">
+    <p id="quick-examples-title" class="mb-2 text-sm text-neutral-600 dark:text-neutral-400">
+      Descrieri gata de folosit
+    </p>
+    <div class="flex flex-wrap gap-2">
+      @for (item of descriptionExamples; track item.id) {
+        <button
+          type="button"
+          class="button min-h-8 px-2.5 py-1 text-[13px]"
+          [disabled]="busy() !== null"
+          (click)="useDescription(item)"
+        >
+          {{ item.name }}
+        </button>
+      }
+    </div>
+  </section>
   <form [formGroup]="descriptionForm" (ngSubmit)="interpret()" class="mt-5">
     <fieldset [disabled]="busy() !== null">
       <legend class="sr-only">Descrierea simulării</legend>
       <label for="description" class="mb-2 block">Descriere</label>
       <textarea
         id="description"
-        class="form-input min-h-36 w-full resize-y"
-        rows="5"
+        class="form-input min-h-36 w-full resize-y font-mono text-[13px]"
+        rows="8"
         formControlName="description"
         aria-describedby="description-help"
         [attr.aria-invalid]="description.touched && !description.value.trim()"
