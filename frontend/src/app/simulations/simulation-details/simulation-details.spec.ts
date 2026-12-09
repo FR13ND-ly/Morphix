@@ -550,4 +550,93 @@ describe('SimulationDetails', () => {
     http.expectNone('/api/simulations/7/analyze');
     expect(component.analysisError()).toContain('fără a le combina');
   });
+
+  it('plays saved generations at the chosen pace and stops when paused', () => {
+    vi.useFakeTimers();
+    try {
+      saved.history = Array.from({ length: 10 }, (_, generation) => ({
+        generation,
+        world: saved.request.initial_world,
+      }));
+      saved.request.generations = 9;
+      http.expectOne('/api/simulations/7').flush(saved);
+      fixture.detectChanges();
+      component.playDelay.setValue(80);
+      component.togglePlay();
+      expect(component.playing()).toBe(true);
+      vi.advanceTimersByTime(80 * 3);
+      expect(component.generation()?.generation).toBe(3);
+      component.togglePlay();
+      expect(component.playing()).toBe(false);
+      vi.advanceTimersByTime(800);
+      expect(component.generation()?.generation).toBe(3);
+      http.expectNone('/api/simulations/7/step');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('pauses playback when a step fails or a preview is opened', () => {
+    vi.useFakeTimers();
+    try {
+      http.expectOne('/api/simulations/7').flush(saved);
+      http.expectOne('/api/simulations/7/step').flush(
+        { error: 'Regula a eșuat' },
+        { status: 422, statusText: 'Unprocessable Entity' },
+      );
+      component.togglePlay();
+      vi.advanceTimersByTime(250);
+      vi.advanceTimersByTime(250);
+      const retry = http.expectOne('/api/simulations/7/step');
+      retry.flush({ error: 'Regula a eșuat' }, { status: 422, statusText: 'Unprocessable Entity' });
+      vi.advanceTimersByTime(250);
+      expect(component.stepError()).toBe('Regula a eșuat');
+      expect(component.playing()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('charts each type over the saved generations and opens a generation from the chart', () => {
+    const cell = (type_id: number) => ({ type_id, properties: {} });
+    saved.request.automaton.object_types = [
+      { id: 0, name: 'gol', properties: {} },
+      { id: 1, name: 'viu', properties: {} },
+    ];
+    saved.history = [0, 1, 2].map((generation) => ({
+      generation,
+      world: { cells: [[cell(generation > 0 ? 1 : 0), cell(generation > 1 ? 1 : 0)]], agents: [] },
+    }));
+    saved.request.generations = 2;
+    http.expectOne('/api/simulations/7').flush(saved);
+    http
+      .expectOne('/api/simulations/7/step')
+      .flush({ generation: 3, world: { cells: [[cell(0), cell(1)]], agents: [] } });
+    fixture.detectChanges();
+    expect(component.population()).toEqual({
+      x: [0, 1, 2, 3],
+      series: [{ name: 'viu', values: [0, 1, 2, 1] }],
+    });
+    expect(fixture.nativeElement.textContent).toContain('Evoluția pe generații');
+    // The analysis counts the first non-background type by default.
+    expect(component.analysisForm.controls.type_id.value).toBe(1);
+    component.showGeneration(2);
+    expect(component.generation()?.generation).toBe(2);
+    // One-row worlds also get a space-time diagram: one rect per live cell, plus row targets.
+    const diagram = component.spaceTime()!;
+    expect(diagram.cells.length).toBe(4);
+    expect(diagram.generations).toEqual([0, 1, 2, 3]);
+    expect(fixture.nativeElement.textContent).toContain('Diagramă spațiu-timp');
+  });
+
+  it('hides the population chart for constant counts and the diagram for 2-D worlds', () => {
+    const row = [{ type_id: 0, properties: {} }];
+    saved.history = [0, 1].map((generation) => ({
+      generation,
+      world: { cells: [row, row], agents: [] },
+    }));
+    http.expectOne('/api/simulations/7').flush(saved);
+    expect(component.population()).toBeNull();
+    expect(component.spaceTime()).toBeNull();
+  });
 });

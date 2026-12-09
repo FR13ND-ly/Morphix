@@ -87,6 +87,27 @@
       >
         Înainte →
       </button>
+      <button
+        class="button min-w-24"
+        [class.button-primary]="!playing()"
+        type="button"
+        [attr.aria-pressed]="playing()"
+        [disabled]="
+          !playing() &&
+          (preview() !== null || bulkTarget() !== null || confirmingDelete() || deleting())
+        "
+        (click)="togglePlay()"
+      >
+        {{ playing() ? '❚❚ Pauză' : '▶ Redă' }}
+      </button>
+      <label class="flex items-center gap-2 text-neutral-600 dark:text-neutral-400">
+        Viteză
+        <select class="form-input" [formControl]="playDelay" aria-label="Viteza redării">
+          <option [ngValue]="700">lent</option>
+          <option [ngValue]="250">normal</option>
+          <option [ngValue]="80">rapid</option>
+        </select>
+      </label>
       <span
         class="relative inline-flex h-5 w-40 items-center gap-2 text-sm tabular-nums text-neutral-600 dark:text-neutral-400"
         role="status"
@@ -145,7 +166,7 @@
       </p>
     }
 
-    <div class="grid items-start gap-7 sm:grid-cols-[minmax(0,360px)_minmax(0,1fr)]">
+    <div class="grid items-start gap-7 md:grid-cols-[minmax(0,440px)_minmax(0,1fr)]">
       <div class="min-w-0">
         @if (propertyNames().length > 0) {
           <label class="mb-3 block text-sm"
@@ -227,9 +248,62 @@
             </li>
           }
         </ul>
+        @if (spaceTime(); as diagram) {
+          <section class="mt-6" aria-labelledby="space-time-title">
+            <h3 id="space-time-title" class="text-base font-semibold">Diagramă spațiu-timp</h3>
+            <p class="mb-2 text-xs text-neutral-600 dark:text-neutral-400">
+              Fiecare rând este o generație salvată (de sus în jos, de la {{ diagram.generations[0] }}).
+              Click pe un rând deschide generația.
+            </p>
+            <svg
+              class="block h-auto w-full border border-neutral-300 dark:border-neutral-600"
+              [attr.viewBox]="'0 0 ' + diagram.width + ' ' + diagram.height"
+              shape-rendering="crispEdges"
+              role="img"
+              aria-label="Generațiile salvate, una pe rând"
+            >
+              <rect [attr.width]="diagram.width" [attr.height]="diagram.height" fill="var(--world-empty)" />
+              @for (cell of diagram.cells; track $index) {
+                <rect [attr.x]="cell.col" [attr.y]="cell.row" width="1" height="1" [attr.fill]="cell.color" />
+              }
+              @for (generation of diagram.generations; track generation; let row = $index) {
+                <rect
+                  [attr.y]="row"
+                  [attr.width]="diagram.width"
+                  height="1"
+                  class="cursor-pointer"
+                  [attr.fill]="generation === snapshot.generation ? 'var(--series-1)' : 'transparent'"
+                  [attr.fill-opacity]="generation === snapshot.generation ? 0.35 : 0"
+                  (click)="showGeneration(generation)"
+                >
+                  <title>Generația {{ generation }}</title>
+                </rect>
+              }
+            </svg>
+          </section>
+        }
       </div>
 
       <aside aria-label="Inspector celulă" class="min-w-0 text-sm">
+        @if (population(); as chart) {
+          <section class="mb-6" aria-labelledby="population-title">
+            <h3 id="population-title" class="text-base font-semibold">Evoluția pe generații</h3>
+            <p class="mb-2 text-xs text-neutral-600 dark:text-neutral-400">
+              Numărul de celule și agenți din fiecare tip, în generațiile salvate. Click pe grafic
+              deschide generația.
+            </p>
+            <app-line-chart
+              [x]="chart.x"
+              [series]="chart.series"
+              [marker]="snapshot.generation"
+              [clickable]="preview() === null && !advancing()"
+              xLabel="generația"
+              ariaLabel="Numărul de obiecte din fiecare tip pe generații"
+              [height]="190"
+              (pick)="showGeneration($event)"
+            />
+          </section>
+        }
         <h3 class="text-base font-semibold">Celulă</h3>
         @if (inspectedState(); as state) {
           <p class="mt-2">Celula ({{ selectedCell()!.row }}, {{ selectedCell()!.col }})</p>

@@ -8,6 +8,15 @@
     --world-type-2: light-dark(#999999, #777777);
     --world-type-3: light-dark(#cccccc, #aaaaaa);
     --world-type-4: light-dark(#666666, #555555);
+    /* Categorical chart slots in fixed order, validated for the white and #202020 surfaces. */
+    --series-1: light-dark(#257de0, #338ced);
+    --series-2: light-dark(#f47230, #e76624);
+    --series-3: light-dark(#00b894, #00a888);
+    --series-4: light-dark(#f2a600, #d28e05);
+    --chart-grid: light-dark(#e5e5e5, #383838);
+    --chart-axis: light-dark(#bdbdbd, #555555);
+    --chart-surface: light-dark(#ffffff, #202020);
+    --error-cell: light-dark(#ec4647, #eb6263);
   }
 
   body {
@@ -40,6 +49,14 @@
 
   .form-input {
     @apply min-h-9 min-w-0 rounded-[3px] border border-neutral-300 bg-white px-2 py-1.5 text-sm text-neutral-800 dark:border-neutral-600 dark:bg-[#202020] dark:text-neutral-200;
+  }
+
+  .nav-link {
+    @apply rounded-[3px] px-2.5 py-1.5 text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100;
+  }
+
+  .nav-link-active {
+    @apply bg-neutral-100 font-semibold text-neutral-900 dark:bg-neutral-800 dark:text-neutral-100;
   }
 
   .text-link {

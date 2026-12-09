@@ -5,6 +5,7 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { catchError, finalize, of, Subscription, switchMap, throwError } from 'rxjs';
 import { SimulationsApi, simulationErrorMessage } from '../simulations-api';
+import { ChartSeries, LineChart } from '../../shared/line-chart';
 import {
   Agent,
   AnalysisResponse,
@@ -15,7 +16,7 @@ import {
 } from '../simulation.models';
 
 @Component({
-  imports: [DatePipe, JsonPipe, KeyValuePipe, ReactiveFormsModule],
+  imports: [DatePipe, JsonPipe, KeyValuePipe, LineChart, ReactiveFormsModule],
   selector: 'app-simulation-details',
   styleUrl: './simulation-details.css',
   templateUrl: './simulation-details.html',
@@ -31,6 +32,7 @@ export class SimulationDetails {
   private readonly lookAhead = 3;
   private prefetchPaused = false;
   private stopped = false;
+  private playTimer?: ReturnType<typeof setTimeout>;
 
   readonly loading = signal(true);
   readonly error = signal('');
@@ -70,6 +72,8 @@ export class SimulationDetails {
     use_current_world: new FormControl(false, { nonNullable: true }),
     compare_prediction: new FormControl(false, { nonNullable: true }),
   });
+  readonly playing = signal(false);
+  readonly playDelay = new FormControl(250, { nonNullable: true });
   readonly selectedIndex = signal(0);
   readonly selectedCell = signal<Position | null>(null);
   readonly generation = computed(
@@ -95,7 +99,7 @@ export class SimulationDetails {
   });
   readonly gridWidth = computed(() => {
     const columns = this.generation()?.world.cells[0]?.length ?? 1;
-    return Math.max(336, columns * 12 + columns - 1);
+    return Math.max(336, Math.min(440, columns * 20 + columns - 1));
   });
   private readonly typeColors = computed(() => {
     const colors = [
@@ -112,6 +116,49 @@ export class SimulationDetails {
       ]) ?? [],
     );
   });
+  /** Number of cells and agents of each type over the saved generations. */
+  readonly population = computed(() => {
+    const saved = this.simulation();
+    if (!saved || saved.history.length < 2) return null;
+    const types = saved.request.automaton.object_types;
+    const shown = types.length > 1 ? types.slice(1) : types;
+    const series: ChartSeries[] = shown
+      .map((type) => ({
+        name: type.name,
+        values: saved.history.map(
+          (frame) =>
+            frame.world.cells.reduce(
+              (total, row) => total + row.filter((cell) => cell.type_id === type.id).length,
+              0,
+            ) + frame.world.agents.filter((agent) => agent.state.type_id === type.id).length,
+        ),
+      }))
+      .filter((item) => item.values.some((value) => value !== item.values[0]))
+      .slice(0, 4);
+    return series.length
+      ? { x: saved.history.map((frame) => frame.generation), series }
+      : null;
+  });
+  /** One-row worlds (such as Rule 30) drawn as a space-time diagram: one row per generation. */
+  readonly spaceTime = computed(() => {
+    const saved = this.simulation();
+    if (!saved || saved.history.length < 2 || saved.history[0].world.cells.length !== 1) return null;
+    const frames = saved.history.slice(-96);
+    const background = saved.request.automaton.object_types[0]?.id ?? 0;
+    const width = frames[0].world.cells[0].length;
+    const cells = frames.flatMap((frame, row) =>
+      frame.world.cells[0].flatMap((cell, col) =>
+        cell.type_id === background ? [] : [{ row, col, color: this.typeColor(cell.type_id) }],
+      ),
+    );
+    return {
+      width,
+      height: frames.length,
+      cells,
+      first: saved.history.length - frames.length,
+      generations: frames.map((frame) => frame.generation),
+    };
+  });
   private readonly typeNames = computed(
     () =>
       new Map(
@@ -121,6 +168,7 @@ export class SimulationDetails {
 
   constructor() {
     this.destroyRef.onDestroy(() => {
+      this.pause();
       this.stopped = true;
       this.stepSubscription?.unsubscribe();
       this.analysisSubscription?.unsubscribe();
@@ -128,6 +176,7 @@ export class SimulationDetails {
     this.route.paramMap
       .pipe(
         switchMap((params) => {
+          this.pause();
           this.simulation.set(null);
           this.stepSubscription?.unsubscribe();
           this.deleteSubscription?.unsubscribe();
@@ -163,9 +212,9 @@ export class SimulationDetails {
       .subscribe((simulation) => {
         this.simulation.set(simulation);
         this.loading.set(false);
-        this.analysisForm.controls.type_id.setValue(
-          simulation?.request.automaton.object_types[0]?.id ?? 0,
-        );
+        // The first type is usually the background (dead, empty), so count the next one.
+        const types = simulation?.request.automaton.object_types ?? [];
+        this.analysisForm.controls.type_id.setValue((types[1] ?? types[0])?.id ?? 0);
         this.prepareAhead();
       });
   }
@@ -201,6 +250,59 @@ export class SimulationDetails {
     this.advancing.set(true);
     this.prefetchPaused = false;
     this.fetchNext();
+  }
+
+  togglePlay() {
+    if (this.playing()) {
+      this.pause();
+      return;
+    }
+    if (
+      !this.simulation() ||
+      this.preview() ||
+      this.bulkTarget() !== null ||
+      this.confirmingDelete() ||
+      this.deleting()
+    )
+      return;
+    this.stepError.set('');
+    this.playing.set(true);
+    this.scheduleTick();
+  }
+
+  pause() {
+    clearTimeout(this.playTimer);
+    this.playing.set(false);
+  }
+
+  /** Shows the next generation at a fixed pace; waits while the server computes it. */
+  private scheduleTick() {
+    clearTimeout(this.playTimer);
+    this.playTimer = setTimeout(() => {
+      if (!this.playing()) return;
+      if (
+        this.stopped ||
+        this.stepError() ||
+        this.preview() ||
+        this.bulkTarget() !== null ||
+        this.confirmingDelete() ||
+        this.deleting()
+      ) {
+        this.pause();
+        return;
+      }
+      if (!this.advancing()) this.next();
+      this.scheduleTick();
+    }, this.playDelay.value);
+  }
+
+  /** Opens a saved generation picked on a chart or on the space-time diagram. */
+  showGeneration(generation: number) {
+    const index = this.simulation()?.history.findIndex((frame) => frame.generation === generation);
+    if (index !== undefined && index >= 0) {
+      this.pause();
+      this.selectFrame(index);
+    }
   }
 
   advanceMany() {
@@ -298,6 +400,7 @@ export class SimulationDetails {
   showAnalysis() {
     const result = this.analysis();
     if (!result || this.bulkTarget() !== null || this.confirmingDelete() || this.deleting()) return;
+    this.pause();
     this.selectedCell.set(null);
     this.preview.set({ generation: result.generation, world: result.world });
   }
@@ -383,6 +486,7 @@ export class SimulationDetails {
 
   askDelete() {
     if (this.deleting() || !this.simulation()) return;
+    this.pause();
     this.confirmingDelete.set(true);
     this.deleteError.set('');
     this.prefetchPaused = true;
