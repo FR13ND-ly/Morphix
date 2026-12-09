@@ -10,8 +10,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX = "morphix-l11"
 DATASETS = ("game-of-life.jsonl", "game-of-life-10x10.jsonl",
-            "game-of-life-40x40.jsonl", "diffusion.jsonl")
-RESULTS = ("game-of-life", "extended", "diffusion", "demo", "demo-generation10")
+            "game-of-life-40x40.jsonl", "diffusion.jsonl",
+            "game-of-life-questions.jsonl", "rule-30.jsonl", "rule-30-center.jsonl")
+RESULTS = ("game-of-life", "extended", "diffusion", "demo", "demo-generation10",
+           "questions", "horizon")
 
 INSTRUCTIONS = """MORPHIX — LIVRABIL L11
 
@@ -26,6 +28,11 @@ dataseturi, modelele antrenate, rapoartele și graficele experimentelor.
 Game of Life: clasificare binară, trei seed-uri de antrenare, trei dimensiuni
 de grilă, predicții la un pas și evoluție autonomă pe 50 de pași.
 Difuzie: regresie a temperaturilor și evoluție autonomă pe 50 de pași.
+Întrebări: din generația 0, regimul la N = 100 (dispare / stabilă / oscilează /
+nestabilizată), numărul de celule vii și generația repetiției, etichetate de
+analizorul exact (results/questions/report.md).
+Salt peste k pași: Game of Life și Rule 30, t → t+k, plus coloana centrală
+Rule 30 (results/horizon/report.md).
 
 MEDIUL FOLOSIT: Windows, Python 3.14, Rust, PyTorch pentru CPU.
 Din directorul morphix-l11 extras, în PowerShell:
@@ -94,7 +101,9 @@ def check_results():
                 "extended/report.md", "extended/summary.json", "extended/comparison.png",
                 "extended/seed-123/model.pt", "extended/seed-2026/model.pt",
                 "diffusion/report.md", "diffusion/model.pt", "diffusion/metrics.json",
-                "diffusion/heatmaps.png", "diffusion/training-and-rollout.png"]
+                "diffusion/heatmaps.png", "diffusion/training-and-rollout.png",
+                "questions/report.md", "questions/model.pt", "questions/metrics.json",
+                "horizon/report.md", "horizon/metrics.json", "horizon/horizon.png"]
     for name in required:
         if not (ROOT / "experiments/results" / name).is_file():
             raise ValueError(f"Run the experiment first: missing results/{name}")
@@ -107,6 +116,13 @@ def check_results():
         or diffusion["dataset_sha256"] != hashes["diffusion.jsonl"]
         or extended["training_dataset_sha256"] != hashes["game-of-life.jsonl"]):
         raise ValueError("Datasets differ from those used to produce the results")
+    questions = json.loads((result_root / "questions/metrics.json").read_text(encoding="utf-8"))
+    if questions["summary"]["dataset_sha256"] != hashes["game-of-life-questions.jsonl"]:
+        raise ValueError("Question dataset differs from the one used by results/questions")
+    horizon = json.loads((result_root / "horizon/metrics.json").read_text(encoding="utf-8"))
+    for item in horizon["summary"]["datasets"].values():
+        if item["sha256"] != hashes[item["path"]]:
+            raise ValueError(f"Dataset differs from the one used by results/horizon: {item['path']}")
     for run in extended["runs"]:
         for size, evaluation in run["evaluations"].items():
             filename = "game-of-life.jsonl" if size == "20x20" else f"game-of-life-{size}.jsonl"
