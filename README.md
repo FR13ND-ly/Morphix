@@ -334,5 +334,3 @@ Nu include dependențe instalate, baze reale, `.env`, `.git` sau logurile intern
 ale asistentului. Exporturile JSON/HTML din `experiments/interactions` includ
 mesajele publice și imaginile disponibile până la momentul exportului.
 Conversațiile ulterioare necesită actualizarea exportului înainte de predare.
-`export_interactions.py` citește formatul Codex; conversațiile din alte unelte
-(de exemplu Claude Code) se exportă separat și se adaugă în `experiments/interactions`.
