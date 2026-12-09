@@ -11,6 +11,7 @@ use backend::{
     models::{
         interpretation::{CellInitialization, Initialization, PropertyRange},
         simulation::SimulationRequest,
+        world::World,
     },
     simulator, world_initializer,
 };
@@ -49,13 +50,16 @@ impl Options {
     fn parse() -> Result<Option<Self>, String> {
         let mut options = Self::default();
         let mut output_supplied = false;
+        let mut columns_supplied = false;
         let mut arguments = env::args().skip(1);
         while let Some(argument) = arguments.next() {
             if argument == "--help" || argument == "-h" {
                 println!(
                     "Export generations using the Morphix simulator.\n\
-                     Options: --automaton game-of-life|diffusion --output PATH --simulations 200 --steps 50 \
-                     --rows 20 --columns 20 --seed 42\n\
+                     Options: --automaton game-of-life|diffusion|rule-30|rule-30-center --output PATH \
+                     --simulations 200 --steps 50 --rows 20 --columns 20 --seed 42\n\
+                     rule-30 uses one row (64 columns unless given); rule-30-center exports the \
+                     center column grown from one live cell for --steps generations.\n\
                      The output file must not already exist."
                 );
                 return Ok(None);
@@ -92,29 +96,53 @@ impl Options {
                         "--simulations" => options.simulations = number,
                         "--steps" => options.steps = number,
                         "--rows" => options.rows = number,
-                        "--columns" => options.columns = number,
+                        "--columns" => {
+                            options.columns = number;
+                            columns_supplied = true;
+                        }
                         _ => unreachable!(),
                     }
                 }
             }
         }
-        if !output_supplied && options.automaton == "diffusion" {
+        if options.automaton.starts_with("rule-30") {
+            options.rows = 1;
+            if !columns_supplied {
+                options.columns = 64;
+            }
+        }
+        if !output_supplied && options.automaton != "game-of-life" {
             options.output = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../experiments/data/diffusion.jsonl");
+                .join(format!("../experiments/data/{}.jsonl", options.automaton));
         }
         options.validate()?;
         Ok(Some(options))
     }
 
     fn validate(&self) -> Result<(), String> {
-        if !matches!(self.automaton.as_str(), "game-of-life" | "diffusion") {
-            return Err("Automaton must be game-of-life or diffusion".to_owned());
+        if !matches!(
+            self.automaton.as_str(),
+            "game-of-life" | "diffusion" | "rule-30" | "rule-30-center"
+        ) {
+            return Err(
+                "Automaton must be game-of-life, diffusion, rule-30 or rule-30-center".to_owned(),
+            );
+        }
+        if self.automaton == "rule-30-center" {
+            // The world grows one cell per side each step, so it never reaches the border.
+            if !(1..=20_000).contains(&self.steps) {
+                return Err("Use 1..20000 steps for the Rule 30 center column".to_owned());
+            }
+            return Ok(());
         }
         if !(10..=10_000).contains(&self.simulations) {
             return Err("Use between 10 and 10000 simulations".to_owned());
         }
-        if !(1..=1_000).contains(&self.steps) || self.rows < 3 || self.columns < 3 {
-            return Err("Use 1..1000 steps and a grid of at least 3 by 3".to_owned());
+        let min_rows = if self.automaton == "rule-30" { 1 } else { 3 };
+        if !(1..=1_000).contains(&self.steps) || self.rows < min_rows || self.columns < 3 {
+            return Err(
+                "Use 1..1000 steps and a grid of at least 3 by 3 (one row for Rule 30)".to_owned(),
+            );
         }
         let history_units = self
             .rows
@@ -153,13 +181,64 @@ fn write_json_line(writer: &mut impl Write, value: &serde_json::Value) -> Result
     writer.write_all(b"\n").map_err(|error| error.to_string())
 }
 
+fn grid(world: &World) -> Vec<Vec<u8>> {
+    world
+        .cells
+        .iter()
+        .map(|row| row.iter().map(|state| state.type_id).collect())
+        .collect()
+}
+
+/// Center column of Rule 30 grown from one live cell, as in the Rule 30 Prize problems.
+fn export_center_column(options: &Options, writer: &mut impl Write) -> Result<(), String> {
+    let example: SimulationRequest =
+        serde_json::from_str(include_str!("../../examples/rule-30.json"))
+            .map_err(|error| error.to_string())?;
+    let width = 2 * options.steps + 1;
+    let center = options.steps;
+    let dead = example.automaton.object_types[0].id;
+    let mut cells = vec![example.initial_world.cells[0][0].clone(); width];
+    cells[center].type_id = 1;
+    debug_assert_eq!(cells[0].type_id, dead);
+    let initial = World {
+        cells: vec![cells],
+        agents: vec![],
+    };
+    let (mut frames, mut checkpoint) =
+        simulator::run_with_checkpoint(&example.automaton, &initial, 0, options.seed, false)?;
+    let mut current = frames.pop().unwrap();
+    let mut values = vec![current.world.cells[0][center].type_id];
+    for _ in 0..options.steps {
+        (current, checkpoint) =
+            simulator::continue_step(&example.automaton, &current, options.seed, checkpoint)?;
+        values.push(current.world.cells[0][center].type_id);
+    }
+    write_json_line(
+        writer,
+        &json!({
+            "kind": "metadata",
+            "format_version": 1,
+            "task": "rule_30_center_column",
+            "automaton": example.automaton,
+            "simulator_version": env!("CARGO_PKG_VERSION"),
+            "steps": options.steps,
+            "width": width,
+            "initial": "one live cell in the middle of a dead row; the border is never reached",
+        }),
+    )?;
+    write_json_line(writer, &json!({"kind": "center_column", "values": values}))
+}
+
 fn export(options: &Options, writer: &mut impl Write) -> Result<(), String> {
     options.validate()?;
+    if options.automaton == "rule-30-center" {
+        return export_center_column(options, writer);
+    }
     let diffusion = options.automaton == "diffusion";
-    let definition = if diffusion {
-        include_str!("../../examples/diffusion.json")
-    } else {
-        include_str!("../../examples/game-of-life.json")
+    let definition = match options.automaton.as_str() {
+        "diffusion" => include_str!("../../examples/diffusion.json"),
+        "rule-30" => include_str!("../../examples/rule-30.json"),
+        _ => include_str!("../../examples/game-of-life.json"),
     };
     let example: SimulationRequest =
         serde_json::from_str(definition).map_err(|error| error.to_string())?;
@@ -261,14 +340,7 @@ fn export(options: &Options, writer: &mut impl Write) -> Result<(), String> {
         } else {
             let values: Vec<Vec<Vec<u8>>> = history
                 .iter()
-                .map(|generation| {
-                    generation
-                        .world
-                        .cells
-                        .iter()
-                        .map(|row| row.iter().map(|state| state.type_id).collect())
-                        .collect()
-                })
+                .map(|generation| grid(&generation.world))
                 .collect();
             json!(values)
         };
@@ -451,6 +523,78 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn rule_30(left: u8, center: u8, right: u8) -> u8 {
+        left ^ (center | right)
+    }
+
+    #[test]
+    fn rule_30_rows_follow_the_rule_table_with_a_dead_border() {
+        let options = Options {
+            automaton: "rule-30".to_owned(),
+            simulations: 10,
+            steps: 5,
+            rows: 1,
+            columns: 12,
+            ..Options::default()
+        };
+        let mut output = Vec::new();
+        export(&options, &mut output).unwrap();
+        let text = String::from_utf8(output).unwrap();
+        let records: Vec<serde_json::Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(records[0]["automaton"]["name"], "Rule 30");
+        for record in &records[1..] {
+            let frames: Vec<Vec<Vec<u8>>> =
+                serde_json::from_value(record["generations"].clone()).unwrap();
+            assert_eq!(frames.len(), 6);
+            for pair in frames.windows(2) {
+                let row = &pair[0][0];
+                for col in 0..12 {
+                    let left = if col == 0 { 0 } else { row[col - 1] };
+                    let right = if col == 11 { 0 } else { row[col + 1] };
+                    assert_eq!(pair[1][0][col], rule_30(left, row[col], right));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rule_30_center_column_matches_the_known_sequence() {
+        let options = Options {
+            automaton: "rule-30-center".to_owned(),
+            steps: 200,
+            rows: 1,
+            ..Options::default()
+        };
+        let mut output = Vec::new();
+        export(&options, &mut output).unwrap();
+        let text = String::from_utf8(output).unwrap();
+        let records: Vec<serde_json::Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let values: Vec<u8> = serde_json::from_value(records[1]["values"].clone()).unwrap();
+        // Independent replay on an unbounded dead background.
+        let mut row = vec![0u8; 2 * 200 + 3];
+        row[201] = 1;
+        let mut expected = vec![1u8];
+        for _ in 0..200 {
+            row = (0..row.len())
+                .map(|i| {
+                    let left = if i == 0 { 0 } else { row[i - 1] };
+                    let right = row.get(i + 1).copied().unwrap_or(0);
+                    rule_30(left, row[i], right)
+                })
+                .collect();
+            expected.push(row[201]);
+        }
+        assert_eq!(values, expected);
+        // OEIS A051023 starts 1, 1, 0, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0, 1.
+        assert_eq!(&values[..14], &[1, 1, 0, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0, 1]);
     }
 
     #[test]
