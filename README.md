@@ -6,7 +6,7 @@ Proiect CelLab: descrierea unui automat în cuvinte → validare → generarea l
 Angular, Rust/Axum, SQLite și un serviciu Python local. Motorul este comun pentru
 celule discrete, proprietăți numerice, reguli probabilistice și agenți mobili.
 Parserul nu apelează agenți conversaționali. Modelele NN L11 sunt modele dedicate
-predicției generațiilor.
+predicției generațiilor; pagina „Experimente NN” prezintă datele și rezultatele lor.
 
 ## Instalare și pornire
 
@@ -69,10 +69,13 @@ adresa serviciului Python în backend. Baza reală și `.env` nu sunt în arhiv�
 
 ## Utilizare
 
-1. Din listă, deschide „Simulare nouă”. Introdu descrierea și apasă „Interpretează”.
+1. Din listă, deschide „Simulare nouă”. Introdu descrierea și apasă „Interpretează”,
+   sau alege una dintre cele 10 „Descrieri gata de folosit” (Game of Life, Brian's
+   Brain, Rule 30, automat ciclic, incendiu, SIR, vot, cristal, Sandpile, difuzie):
+   textul este completat și interpretat cu un click, apoi poate fi editat.
 2. Verifică tipurile, regulile în ordinea aplicării și inițializarea afișată.
-   Rezolvă clarificările prin editarea descrierii. Patru exemple JSON sunt
-   disponibile separat pentru testare, fără editor de reguli în interfață.
+   Rezolvă clarificările prin editarea descrierii. Cinci exemple JSON (inclusiv
+   Rule 30) sunt disponibile separat pentru testare, fără editor de reguli în interfață.
 3. Alege seed-ul, dimensiunile pentru o lume aleatorie și dacă păstrezi generațiile
    intermediare. O lume explicită preia dimensiunea matricei descrise. „Validează”
    verifică configurația; „Pornește” salvează generația 0.
@@ -80,12 +83,23 @@ adresa serviciului Python în backend. Baza reală și `.env` nu sunt în arhiv�
    succesiv; oprirea permite cererii curente să se încheie. Nu există limită
    cumulativă de 1000 de generații pentru continuare. Cu istoric, până la trei
    generații se pregătesc în fundal. Numărul calculat poate depăși cadrul afișat.
-5. Selectează generații salvate, inspectează celule/agenți. Pentru difuzie, alege
-   `temperature` din selectorul de culoare; intensitatea folosește limitele declarate.
+5. Selectează generații salvate, inspectează celule/agenți. „▶ Redă” parcurge
+   generațiile (lent / normal / rapid) și calculează pașii următori când se termină
+   istoricul. „Evoluția pe generații” arată numărul fiecărui tip; un click deschide
+   generația. Pentru lumi de un singur rând (Rule 30) apare diagrama spațiu-timp.
+   Pentru difuzie, alege `temperature` din selectorul de culoare; intensitatea
+   folosește limitele declarate.
 6. La „Întrebări despre simulare”, N se măsoară de la **starea inițială**. Alege
-   tipul X și opțional un tipar, de exemplu `0 1 / 1 0`, sau configurația completă
+   tipul X (implicit primul tip după fundal, de exemplu `alive`) și opțional un
+   tipar, de exemplu `0 1 / 1 0`, sau configurația completă
    afișată în grilă. Analiza nu modifică rularea.
    „Vezi starea la N” afișează o previzualizare; revino la simularea salvată pentru pași.
+
+7. „Experimente NN” prezintă dataseturile și rezultatele pe tab-uri: pasul următor
+   (cu evoluția autonomă NN vs Rust redată pas cu pas), saltul peste k pași,
+   întrebările din starea inițială și Rule 30. Lumile de test se pot deschide în
+   simulator, unde analizorul exact răspunde live. Datele vin din
+   `frontend/public/experiments/summary.json` (vezi `experiments/README.md`).
 
 Fără istoric se păstrează doar starea curentă și checkpoint-ul; starea inițială
 rămâne în configurație. Analiza o poate reface folosind seed-ul, chiar fără cadre
@@ -144,6 +158,21 @@ Regula: dacă este firing, devine dying;
 Regula: dacă este dying, devine off;
 Regula: dacă este off și are exact 2 vecini firing, devine firing
 ```
+
+Rule 30, un rând cu vecinătate stânga/dreapta:
+
+```text
+Nume: Rule 30;
+Tipuri: mort, viu;
+Vecinătate: (0,-1),(0,1);
+Margini: fixe mort;
+Stare inițială: mort mort mort viu mort mort mort;
+Regula: dacă vecinul (0,-1) este viu și este mort și vecinul (0,1) este mort, devine viu;
+Regula: dacă vecinul (0,-1) este mort și (este viu sau vecinul (0,1) este viu), devine viu;
+Regula: dacă mereu, devine mort
+```
+
+Versiunea din „Descrieri gata de folosit” are 61 de celule, cu celula vie la mijloc.
 
 Pentru exemplele originale sunt suficiente `Game of Life`, `Difuzie`,
 `Incendiu de pădure` sau `Ecosistem cu agenți`. Pot fi urmate de parametri expliciți.
@@ -243,7 +272,9 @@ Predicția este o estimare, fără rol în dovezile de stabilizare sau cicluri.
 | backend/src/analysis.rs | Replay și răspunsuri exacte, fără modificarea DB. |
 | backend/src/api.rs | Validarea cererilor și endpoint-uri HTTP. |
 | ai-service | Parser controlat, inferență NN locală opțională. |
-| frontend/src/app/simulations | Lista, crearea, vizualizarea și analiza. |
+| frontend/src/app/simulations | Lista, crearea, vizualizarea, redarea și analiza. |
+| frontend/src/app/experiments | Pagina „Experimente NN”, din `public/experiments/summary.json`. |
+| frontend/src/app/shared | Grafic SVG cu tooltip și grilă binară mică, folosite de ambele pagini. |
 | experiments | Dataseturi din motor, antrenare, evaluare, rezultate, conversații. |
 | scripts/package_final.py | Împachetarea proiectului și verificarea manifestului SHA-256. |
 
@@ -273,16 +304,23 @@ cd ..
 Scenariu de prezentare: GoL → interpretează → seed aleatoriu → pornește → 20 pași →
 analizează N=20, tip alive, tipar `1 1 / 1 1` → afișează N → redeschide din listă.
 Repetă cu difuzie (culoare după temperatură), agenți mobili și Brian's Brain.
+Rule 30: „Descrieri gata de folosit” → Rule 30 → pornește → „▶ Redă”; diagrama
+spațiu-timp desenează triunghiul. Apoi „Experimente NN”: datele, evoluția NN vs
+Rust, saltul peste k pași, întrebările (deschide o lume de test în simulator și
+analizează N=100) și coloana centrală Rule 30.
 Pentru un ciclu evident: GoL cu matrice `gol gol gol gol gol / gol gol gol gol gol /
 gol viu viu viu gol / gol gol gol gol gol / gol gol gol gol gol`, N=8: perioadă 2.
 
 ## Livrabile și predare
 
-`codex/livrabil-3` păstrează L11; `codex/livrabil-final` conține aplicația finală.
+`livrabil-3` păstrează L11; `livrabil-final` conține aplicația finală.
 `main` și backup-ul simulatorului nu sunt rescrise. L11 include patru dataseturi
 (40000 tranziții), experimentele NN GoL pe trei dimensiuni/trei seed-uri și regresia
-difuziei, cu baseline-uri și evaluări autonome. Vezi `experiments/README.md` și
-rapoartele din `experiments/results/`. Rezultatele descriu datele evaluate și
+difuziei, cu baseline-uri și evaluări autonome. Pe branch-ul final se adaugă trei
+dataseturi: 12000 lumi GoL cu răspunsurile exacte la cele 5 întrebări (N = 100),
+2000 simulări Rule 30 și coloana centrală Rule 30 (10001 biți), cu experimentele
+„întrebări din starea inițială” și „salt peste k pași”. Vezi `experiments/README.md`
+și rapoartele din `experiments/results/`. Rezultatele descriu datele evaluate și
 nu garantează precizia pe orice lume nouă.
 
 Arhiva cu surse, date, modele și exportul public al conversației:
@@ -296,3 +334,5 @@ Nu include dependențe instalate, baze reale, `.env`, `.git` sau logurile intern
 ale asistentului. Exporturile JSON/HTML din `experiments/interactions` includ
 mesajele publice și imaginile disponibile până la momentul exportului.
 Conversațiile ulterioare necesită actualizarea exportului înainte de predare.
+`export_interactions.py` citește formatul Codex; conversațiile din alte unelte
+(de exemplu Claude Code) se exportă separat și se adaugă în `experiments/interactions`.

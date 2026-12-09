@@ -19,6 +19,11 @@ Nu este necesar să pornești serverele, Angular sau serviciul Python de interpr
 | `export_interactions.py` | Exportă mesajele publice dintr-o singură conversație Codex, în HTML și JSON. |
 | `test_export_interactions.py` | Verifică filtrarea mesajelor, păstrarea codului lung și afișarea sigură a textelor în HTML. |
 | `test_train.py` | Verifică perechile, separarea simulărilor, datele invalide, metricile și salvarea/reîncărcarea modelului. |
+| `../backend/src/bin/export_questions.rs` | Generează lumi Game of Life și răspunsurile analizorului exact la cele 5 întrebări, pentru N fix. |
+| `questions.py` | Din generația 0, prezice regimul la N, numărul de celule vii și generația repetiției; compară cu trei metode simple. |
+| `horizon.py` | Salt peste k pași (t → t+k) pentru Game of Life și Rule 30, plus predicția coloanei centrale Rule 30. |
+| `presentation.py` | Adună rezultatele în `frontend/public/experiments/summary.json`, citit de pagina „Experimente NN”. |
+| `test_questions.py` | Verifică datasetul de întrebări, simetriile, metricile, saltul peste k pași și coloana centrală. |
 | `requirements.txt` | Versiunile bibliotecilor folosite în experiment, cu PyTorch pentru CPU. |
 
 ## Rulare din rădăcina proiectului
@@ -127,9 +132,12 @@ rezultatele identice nu sunt garantate între versiuni sau platforme diferite.
 ## Verificare
 
 ```powershell
-cargo test --manifest-path backend/Cargo.toml --bin export_dataset
+cargo test --manifest-path backend/Cargo.toml --bin export_dataset --bin export_questions
 ./experiments/.venv/Scripts/python.exe -m unittest discover -s experiments -v
 ```
+
+Testele Rust compară răspunsurile exportate cu un replay independent, verifică
+Rule 30 cu tabelul regulii și coloana centrală cu OEIS A051023.
 
 ## Evaluare extinsă: 50 de pași, dimensiuni noi, trei seed-uri
 
@@ -212,7 +220,8 @@ modelele și dimensiunile; deviația standard între cele trei seed-uri a fost 0
 Acesta este rezultatul cazurilor evaluate pentru Game of Life.
 
 Raportul acestei serii este în [results/extended/report.md](results/extended/report.md).
-Setul Python conține 28 de teste care au trecut, inclusiv verificarea că evoluția
+Setul Python conține 37 de teste care au trecut (28 în L11, plus 9 pentru
+experimentele suplimentare), inclusiv verificarea că evoluția
 autonomă folosește predicțiile precedente și că datele pentru dimensiuni noi
 au seed-uri separate.
 
@@ -270,6 +279,115 @@ Pentru comparație, păstrarea lumii inițiale a avut MAE de 18,13 °C la pasul 
 iar predicția temperaturii medii a avut MAE de 0,79 °C. Nu au apărut temperaturi
 prezise în afara intervalului 0–100 °C. Rezultatele acestei rulări și kernelul
 învățat sunt în [results/diffusion/report.md](results/diffusion/report.md).
+
+## Experimente suplimentare: întrebări, salt peste k pași, Rule 30
+
+Primele experimente învață **un pas**. Întrebările din proiect privesc însă evoluția
+pe N pași. Aceste trei experimente măsoară cât de departe poate „vedea” o rețea.
+Etichetele vin tot din motorul Rust: simulatorul pentru stări și
+`backend::analysis::analyze` (același cod ca `POST /simulations/{id}/analyze`) pentru
+răspunsuri.
+
+Din rădăcina proiectului:
+
+```powershell
+cargo build --release --manifest-path backend/Cargo.toml --bin export_questions --bin export_dataset
+./backend/target/release/export_questions.exe
+./backend/target/release/export_dataset.exe --automaton rule-30 --simulations 2000 --steps 64 --seed 60000
+./backend/target/release/export_dataset.exe --automaton rule-30-center --steps 10000 --seed 0
+./experiments/.venv/Scripts/python.exe experiments/questions.py --threads 8
+./experiments/.venv/Scripts/python.exe experiments/horizon.py --threads 8
+./experiments/.venv/Scripts/python.exe experiments/presentation.py
+```
+
+| Dataset | Conținut |
+| --- | --- |
+| `data/game-of-life-questions.jsonl` | 12.000 lumi 16 × 16, exterior mort, densități 10–50%, seed-uri 50.000–61.999. Pentru fiecare: grila inițială, regimul și textul celor 5 întrebări cu răspunsurile exacte pentru N = 100 (starea la N, stabilizarea, apariția lumii goale, numărul de celule vii, ciclul). 70/15/15 pe lumi. |
+| `data/rule-30.jsonl` | 2.000 simulări Rule 30, un rând de 64 celule, exterior mort, 64 de pași, seed-uri 60.000–61.999. |
+| `data/rule-30-center.jsonl` | Coloana centrală Rule 30 pornind de la o singură celulă vie: 10.001 biți, lățime 2·10.000+1, deci marginea nu o influențează. Testul Rust o compară cu OEIS A051023. |
+
+Generarea de întrebări rulează pe toate nucleele (aproximativ 45 s în mediul
+folosit). Fișierele existente nu sunt suprascrise; alege alt `--output`.
+
+### Întrebări din starea inițială (`questions.py`)
+
+Rețeaua vede numai generația 0 și estimează simultan: regimul (dispare / stabilă /
+oscilează / nestabilizată până la N), numărul de celule vii la N și generația în
+care începe repetiția. CNN-ul are convoluții dilatate (câmp receptiv mai mare decât
+grila), medie și maxim global și trei ieșiri; folosește rotiri/oglindiri, valide
+pentru Game of Life pe grilă pătrată. Comparații: MLP pe 18 statistici locale,
+tabel pe densitate și clasa majoritară.
+
+Rezultat pe cele 1.800 lumi de test (o rulare, seed 42):
+
+| Metodă | Regim corect | Macro-F1 | „Dispare?” | MAE celule vii | MAE generația repetiției |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CNN | 50,1% | 0,277 | 91,8% | 6,96 | 17,0 |
+| Statistici locale + MLP | 48,8% | 0,273 | 89,4% | 7,01 | 16,8 |
+| Tabel pe densitate | 47,5% | 0,161 | 89,9% | 7,32 | 17,5 |
+| Clasa majoritară | 47,5% | 0,161 | 89,9% | 7,85 | 22,7 |
+
+Rețeaua depășește puțin metodele simple, dar nu recunoaște oscilațiile (recall 0%)
+și nici lumile nestabilizate. Acesta este un rezultat negativ, util: după 100 de
+pași, structuri îndepărtate interacționează, iar răspunsul depinde de toată
+evoluția. De aceea aplicația răspunde la întrebări prin replay exact, iar NN-ul
+rămâne o estimare. Detalii: [results/questions/report.md](results/questions/report.md).
+
+### Salt peste k pași (`horizon.py`)
+
+O rețea cu k blocuri 3×3 are exact câmpul receptiv necesar pentru t → t+k
+(2k+1 celule). Măsurăm acuratețea pe celule, pe celulele care se schimbă și pe
+grile complet corecte, față de „grila neschimbată”.
+
+Rezultate pe test (o rulare, seed 42, 20 de epoci pentru fiecare k):
+
+| k | GoL: celule corecte | GoL: grile complet corecte | GoL: grilă neschimbată | Rule 30: celule corecte | Rule 30: grile complet corecte | Rule 30: grilă neschimbată |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 100% | 100% | 90,1% | 100% | 100% | 59,6% |
+| 2 | 100% | 100% | 87,2% | 100% | 100% | 59,8% |
+| 4 | 90,5% | 12,1% | 85,0% | 100% | 100% | 60,2% |
+| 8 | 90,2% | 11,8% | 83,5% | 98,8% | 51,6% | 58,9% |
+| 16 | — | — | — | 62,9% | 0% | 57,3% |
+
+Regula locală se învață complet la k = 1 pentru ambele automate. Game of Life
+rămâne exact până la k = 2, apoi cade brusc: la k = 4 doar 12% dintre grile sunt
+complet corecte, iar pe celulele care se schimbă acuratețea este 61%. Rule 30
+(3 vecini, un singur rând) rezistă până la k = 4 și aproape la k = 8; la k = 16
+rețeaua este doar puțin peste „grila neschimbată”. Spațiul configurațiilor din
+câmpul receptiv crește exponențial cu k, iar rețeaua trebuie să compună regula
+de k ori. Raport: [results/horizon/report.md](results/horizon/report.md).
+
+Rularea completă a durat aproximativ 9 ore pe CPU în mediul folosit (cel mai mult
+Rule 30 la k = 16). Pentru o verificare rapidă: `--gol-k 1 2 --rule-k 1 2 4
+--epochs 5 --output experiments/results/horizon-quick`.
+
+### Rule 30: coloana centrală
+
+Coloana centrală Rule 30 este folosită ca generator pseudo-aleator și face
+obiectul [Rule 30 Prize](https://www.rule30prize.org/). Un MLP primește ultimii 32
+de biți și prezice următorul; datele sunt împărțite în blocuri contigue 70/15/15.
+Comparăm cu clasa majoritară și cu „repetă bitul anterior”.
+
+| Metodă | Acuratețe pe test (1.496 biți) |
+| --- | ---: |
+| MLP pe ultimii 32 de biți | 51,8% |
+| Clasa majoritară | 48,6% |
+| Bitul anterior | 49,1% |
+
+Coloana are 50,3% biți de 1. MLP-ul ajunge la 50,8% și pe antrenare: nu găsește
+o regularitate. Diferența față de 50% pe 1.496 biți este de ordinul erorii
+statistice (aproximativ ±1,3%). Contrastul cu tabelul de mai sus este rezultatul
+principal: aceeași regulă, văzută local (stânga, centru, dreapta), se învață 100%,
+dar trecutul coloanei centrale singur nu ajunge pentru bitul următor. Este un
+rezultat empiric, nu o demonstrație.
+
+### Pagina de prezentare
+
+`presentation.py` citește dataseturile și rezultatele și scrie
+`frontend/public/experiments/summary.json` (aproximativ 170 KiB). Pagina
+„Experimente NN” din aplicație îl încarcă; nu rulează modele în browser. Fără
+fișier, pagina arată comanda care îl produce. Rulează din nou scriptul după
+orice experiment nou.
 
 ## Demonstrație cu modelul salvat
 
