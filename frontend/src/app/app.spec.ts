@@ -27,8 +27,14 @@ describe('App', () => {
     flushList();
     await fixture.whenStable();
     expect(fixture.nativeElement.querySelector('h1')?.textContent).toBe('Simulări');
-    expect(fixture.nativeElement.querySelector('header').textContent.trim()).toBe('morphix');
-    expect(fixture.nativeElement.querySelectorAll('header a').length).toBe(1);
+    expect(fixture.nativeElement.querySelector('header > a').textContent.trim()).toBe('morphix');
+    const sections = [...fixture.nativeElement.querySelectorAll('header nav a')] as HTMLAnchorElement[];
+    expect(sections.map((link) => link.getAttribute('href'))).toEqual([
+      '/simulations',
+      '/simulations/new',
+      '/experiments',
+    ]);
+    expect(sections[0].classList).toContain('nav-link-active');
 
     fixture.nativeElement.querySelector('main a[href="/simulations/new"]').click();
     await fixture.whenStable();

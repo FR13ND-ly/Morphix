@@ -22,5 +22,11 @@ export const routes: Routes = [
         (m) => m.SimulationDetails,
       ),
   },
+  {
+    path: 'experiments',
+    title: 'Experimente NN — morphix',
+    loadComponent: () =>
+      import('./experiments/experiments-page').then((m) => m.ExperimentsPage),
+  },
   { path: '**', redirectTo: 'simulations' },
 ];
