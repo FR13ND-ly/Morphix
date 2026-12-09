@@ -24,6 +24,7 @@ const EXAMPLES: &[(&str, &str)] = &[
         "artificial-ecosystem",
         include_str!("../examples/artificial-ecosystem.json"),
     ),
+    ("rule-30", include_str!("../examples/rule-30.json")),
 ];
 
 fn request(name: &str) -> SimulationRequest {
@@ -229,6 +230,30 @@ async fn unknown_example_returns_a_json_not_found_error() {
         );
     }
     pool.close().await;
+}
+
+#[test]
+fn rule_30_example_draws_the_reference_triangle_from_one_live_cell() {
+    let request = request("rule-30");
+    let rows: Vec<String> = frames(&request, 4)
+        .iter()
+        .map(|frame| {
+            frame.world.cells[0][11..20]
+                .iter()
+                .map(|cell| char::from(b'0' + cell.type_id))
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            "000010000",
+            "000111000",
+            "001100100",
+            "011011110",
+            "110010001"
+        ]
+    );
 }
 
 #[test]

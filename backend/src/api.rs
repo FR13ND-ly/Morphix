@@ -148,6 +148,7 @@ async fn get_example(
         "forest-fire" => include_str!("../examples/forest-fire.json"),
         "diffusion" => include_str!("../examples/diffusion.json"),
         "artificial-ecosystem" => include_str!("../examples/artificial-ecosystem.json"),
+        "rule-30" => include_str!("../examples/rule-30.json"),
         _ => {
             return Err(error_response(
                 StatusCode::NOT_FOUND,
