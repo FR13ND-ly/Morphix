@@ -9,11 +9,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX = "morphix-l11"
+UNIVERSAL = ("life-like", "elementary")
+DEDICATED = ("brians-brain", "cyclic", "crystal", "sandpile", "forest-fire", "epidemic")
 DATASETS = ("game-of-life.jsonl", "game-of-life-10x10.jsonl",
             "game-of-life-40x40.jsonl", "diffusion.jsonl",
-            "game-of-life-questions.jsonl", "rule-30.jsonl", "rule-30-center.jsonl")
+            "game-of-life-questions.jsonl", "rule-30.jsonl", "rule-30-center.jsonl",
+            *(f"{name}.jsonl" for name in UNIVERSAL),
+            *(f"networks/{name}.jsonl" for name in DEDICATED))
 RESULTS = ("game-of-life", "extended", "diffusion", "demo", "demo-generation10",
-           "questions", "horizon")
+           "questions", "horizon", "universal", "networks")
 
 INSTRUCTIONS = """MORPHIX — LIVRABIL L11
 
@@ -33,6 +37,12 @@ nestabilizată), numărul de celule vii și generația repetiției, etichetate d
 analizorul exact (results/questions/report.md).
 Salt peste k pași: Game of Life și Rule 30, t → t+k, plus coloana centrală
 Rule 30 (results/horizon/report.md).
+Rețele universale: o singură rețea pentru toate regulile B/S (Moore, 2 tipuri)
+și una pentru toate cele 256 de reguli elementare; regula intră ca biți
+(results/universal/report.md).
+Rețele dedicate: câte una pentru Brian's Brain, automatul ciclic, creșterea de
+cristal, Sandpile, incendiul de pădure și epidemia SIR, antrenate numai pe
+generațiile simulatorului (results/networks/*/report.md).
 
 MEDIUL FOLOSIT: Windows, Python 3.14, Rust, PyTorch pentru CPU.
 Din directorul morphix-l11 extras, în PowerShell:
@@ -83,8 +93,9 @@ def collect_files():
     for folder, suffix in (("src", ".rs"), ("tests", ".rs"),
                            ("migrations", ".sql"), ("examples", ".json")):
         files.update((ROOT / "backend" / folder).rglob(f"*{suffix}"))
-    for pattern in ("*.py", "README.md", "requirements.txt"):
+    for pattern in ("*.py", "README.md", "requirements.txt", "networks/*.json"):
         files.update((ROOT / "experiments").glob(pattern))
+    files.update(ROOT / "ai-service" / name for name in ("table_network.py", "value_network.py"))
     files.update(ROOT / "experiments/data" / name for name in DATASETS)
     for result in RESULTS:
         folder = ROOT / "experiments/results" / result
@@ -103,7 +114,11 @@ def check_results():
                 "diffusion/report.md", "diffusion/model.pt", "diffusion/metrics.json",
                 "diffusion/heatmaps.png", "diffusion/training-and-rollout.png",
                 "questions/report.md", "questions/model.pt", "questions/metrics.json",
-                "horizon/report.md", "horizon/metrics.json", "horizon/horizon.png"]
+                "horizon/report.md", "horizon/metrics.json", "horizon/horizon.png",
+                "universal/report.md",
+                *(f"universal/{name}/{file}" for name in UNIVERSAL for file in ("model.pt", "metrics.json")),
+                *(f"networks/{name}/{file}" for name in DEDICATED
+                  for file in ("model.pt", "metrics.json", "network.json", "report.md"))]
     for name in required:
         if not (ROOT / "experiments/results" / name).is_file():
             raise ValueError(f"Run the experiment first: missing results/{name}")
@@ -123,6 +138,12 @@ def check_results():
     for item in horizon["summary"]["datasets"].values():
         if item["sha256"] != hashes[item["path"]]:
             raise ValueError(f"Dataset differs from the one used by results/horizon: {item['path']}")
+    for folder, names, prefix in (("universal", UNIVERSAL, ""), ("networks", DEDICATED, "networks/")):
+        for name in names:
+            metrics = json.loads((result_root / folder / name / "metrics.json").read_text(encoding="utf-8"))
+            recorded = metrics.get("dataset_sha256") or metrics["summary"]["dataset_sha256"]
+            if recorded != hashes[f"{prefix}{name}.jsonl"]:
+                raise ValueError(f"Dataset differs from the one used by results/{folder}/{name}")
     for run in extended["runs"]:
         for size, evaluation in run["evaluations"].items():
             filename = "game-of-life.jsonl" if size == "20x20" else f"game-of-life-{size}.jsonl"

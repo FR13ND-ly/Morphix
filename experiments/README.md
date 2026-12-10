@@ -22,8 +22,12 @@ Nu este necesar să pornești serverele, Angular sau serviciul Python de interpr
 | `../backend/src/bin/export_questions.rs` | Generează lumi Game of Life și răspunsurile analizorului exact la cele 5 întrebări, pentru N fix. |
 | `questions.py` | Din generația 0, prezice regimul la N, numărul de celule vii și generația repetiției; compară cu trei metode simple. |
 | `horizon.py` | Salt peste k pași (t → t+k) pentru Game of Life și Rule 30, plus predicția coloanei centrale Rule 30. |
-| `presentation.py` | Adună rezultatele în `frontend/public/experiments/summary.json`, citit de pagina „Experimente NN”. |
 | `test_questions.py` | Verifică datasetul de întrebări, simetriile, metricile, saltul peste k pași și coloana centrală. |
+| `universal.py` | O singură rețea pentru o familie de reguli: primește grila și regula ca biți (B/S sau codul Wolfram). Modelul folosit de aplicație. |
+| `test_universal.py` | Verifică biții regulilor, încărcarea datasetului pe reguli, verificarea pe toate vecinătățile și salvarea modelelor. |
+| `dedicated.py` | Câte o rețea pentru o regulă din descrierile gata (Brian's Brain, automat ciclic, cristal, Sandpile, incendiu, SIR), învățată numai din generațiile simulatorului. |
+| `networks/*.json` | Automatele pe care parserul le face din aceste descrieri; `export_dataset --definition` le rulează. |
+| `test_dedicated.py` | Verifică faptul că descrierile gata din aplicație dau exact regulile învățate și descrierea rețelei Sandpile. |
 | `requirements.txt` | Versiunile bibliotecilor folosite în experiment, cu PyTorch pentru CPU. |
 
 ## Rulare din rădăcina proiectului
@@ -297,7 +301,6 @@ cargo build --release --manifest-path backend/Cargo.toml --bin export_questions 
 ./backend/target/release/export_dataset.exe --automaton rule-30-center --steps 10000 --seed 0
 ./experiments/.venv/Scripts/python.exe experiments/questions.py --threads 8
 ./experiments/.venv/Scripts/python.exe experiments/horizon.py --threads 8
-./experiments/.venv/Scripts/python.exe experiments/presentation.py
 ```
 
 | Dataset | Conținut |
@@ -381,13 +384,95 @@ principal: aceeași regulă, văzută local (stânga, centru, dreapta), se înva
 dar trecutul coloanei centrale singur nu ajunge pentru bitul următor. Este un
 rezultat empiric, nu o demonstrație.
 
-### Pagina de prezentare
+## Rețeaua universală: regula ca intrare (`universal.py`)
 
-`presentation.py` citește dataseturile și rezultatele și scrie
-`frontend/public/experiments/summary.json` (aproximativ 170 KiB). Pagina
-„Experimente NN” din aplicație îl încarcă; nu rulează modele în browser. Fără
-fișier, pagina arată comanda care îl produce. Rulează din nou scriptul după
-orice experiment nou.
+Rețelele de mai sus învață o singură regulă. Aici rețeaua primește, lângă grilă, și
+regula, scrisă ca biți:
+
+- **life-like**: 18 biți. Primii 9 spun dacă o celulă moartă se naște cu 0…8 vecini vii,
+  ultimii 9 dacă o celulă vie supraviețuiește. Game of Life (B3/S23) este
+  `000100000 001100000`. Sunt 2^18 = 262.144 de reguli.
+- **elementary**: 8 biți, starea următoare pentru vecinătățile 111, 110, …, 000 ale unui
+  rând. Rule 30 este `00011110`. Sunt 256 de reguli.
+
+```powershell
+cargo build --release --manifest-path backend/Cargo.toml --bin export_dataset
+./backend/target/release/export_dataset.exe --automaton life-like --simulations 10000 --steps 4 --rows 16 --columns 16 --seed 70000
+./backend/target/release/export_dataset.exe --automaton elementary --simulations 2560 --steps 16 --seed 80000
+./experiments/.venv/Scripts/python.exe experiments/universal.py
+```
+
+| Dataset | Conținut |
+| --- | --- |
+| `data/life-like.jsonl` | 10.000 de simulări 16 × 16, 4 pași, fiecare cu altă regulă B/S, scrisă în limbajul Morphix și rulată de simulator. Densități 5–95%, ca să apară toate numerele de vecini. Cele 8 reguli cunoscute (Game of Life, HighLife, Seeds, Day & Night, Maze, Replicator, Life without death, 2x2) apar doar în test, câte 10 simulări; restul regulilor sunt împărțite 70/15/15. |
+| `data/elementary.jsonl` | Toate cele 256 de reguli elementare, câte 10 simulări de 64 de celule și 16 pași. Rule 30, 54, 90, 110, 150 și 184 apar doar în test; celelalte 250 de reguli sunt împărțite 70/15/15, cu toate simulările unei reguli în aceeași parte. |
+
+Rețeaua: o convoluție 3 × 3 (1 × 3 pe rând) cu 64 de canale și două straturi 1 × 1;
+biții regulii intră, printr-un strat liniar, în primele două straturi, la fel pentru
+fiecare celulă. Câmpul receptiv este exact vecinătatea regulii, deci pe orice grilă
+răspunsul e decis de cele 512 (sau 8) vecinătăți. De aceea verificăm, pentru **fiecare**
+regulă a familiei, toate vecinătățile: ce trece verificarea e exact pe orice grilă și
+pe oricâte generații.
+
+Rezultat (o rulare, seed 42, CPU):
+
+| Familie | Parametri | Reguli în antrenare | Reguli exacte pe toate vecinătățile | Din care nevăzute la antrenare |
+| --- | ---: | ---: | ---: | ---: |
+| life-like | 7,169 | 6,944 | 262,144 / 262,144 | 255,200 |
+| elementary | 5,505 | 175 | 256 / 256 | 81 |
+
+Toate regulile cunoscute, ținute doar în test, au 0 celule diferite față de simulator și
+0 pe 200 de generații pornite din generația 0, cu rețeaua hrănită doar cu propriile
+predicții. Rețeaua n-a memorat reguli: le citește din biți. Raport:
+[results/universal/report.md](results/universal/report.md).
+
+În aplicație, backend-ul află biții oricărei reguli cu două tipuri de celule, fără să
+interpreteze definiția: rulează simulatorul un pas pe fiecare vecinătate, apoi verifică
+regula găsită pe lumi aleatoare. Regulile cu mai multe tipuri, cu probabilități sau pe
+valori numerice nu intră în aceste familii; pentru ele sunt rețelele dedicate.
+
+## Rețele dedicate: o regulă, învățată din generații (`dedicated.py`)
+
+Pentru fiecare regulă de mai jos, scriptul:
+
+1. dă descrierea din aplicație parserului și salvează automatul în `networks/<id>.json`;
+2. rulează `export_dataset --definition networks/<id>.json`: simulatorul pornește din
+   400 de lumi aleatoare 16 × 16 (amestecuri diferite de tipuri) și scrie 10 generații
+   din fiecare în `data/networks/<id>.jsonl`, împărțite 70/15/15 pe simulări. Exportul
+   scrie și tabelul regulii (citit tot prin simulator), dar rețeaua nu îl vede;
+3. antrenează rețeaua pe perechile (t, t+1) din antrenare și validare, apoi o verifică
+   pe **toate** vecinătățile tabelului și pe generațiile de test.
+
+```powershell
+./experiments/.venv/Scripts/python.exe experiments/dedicated.py
+./experiments/.venv/Scripts/python.exe experiments/dedicated.py --networks sandpile --overwrite
+```
+
+Rețeaua (`ai-service/table_network.py`) vede tipul celulei și al vecinilor (one-hot) și
+dă probabilitatea fiecărui tip următor: două straturi ascunse de 64. Fără probabilități
+în regulă, contează fiecare vecinătate văzută o dată; cu probabilități, fiecare tranziție
+(așa se învață șansele), cu weight decay ca vecinătățile asemănătoare să primească șanse
+asemănătoare. Se păstrează epoca cea mai bună pe tot tabelul. Sandpile nu are tipuri, ci
+boabe (0–1000): rețeaua ei (`ai-service/value_network.py`) citește boabele celulei și ale
+celor 4 vecini cu o rețea mică pentru celulă și una comună pentru vecini și dă schimbarea,
+rotunjită la boabe întregi.
+
+| Rețea | Parametri | Vecinătăți verificate | Corecte | Văzute la antrenare | Epoci | Generații de test |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Brian's Brain | 6.147 | 19.683 | 19.683 | 17.964 | 3 | 100% celule |
+| Automat ciclic (4 stări) | 6.788 | 262.144 | 262.144 | 77.343 | 6 | 100% celule |
+| Creștere de cristal | 4.994 | 32 | 32 | 32 | 1 | 100% celule |
+| Sandpile (0–20 boabe) | 642 | 4.084.101 | 4.084.101 | 218.460 | 14 | 100% celule |
+| Incendiu (cu probabilități) | 5.379 | 243 | 243 (șanse la ≤ 0,05) | 243 | 4 | pierdere 0,0472 față de 0,0456 a regulii |
+| Epidemie SIR (cu probabilități) | 6.147 | 19.683 | 19.683 (șanse la ≤ 0,05) | 18.053 | 9 | pierdere 0,1150 față de 0,1137 a regulii |
+
+Automatul ciclic e exact și pe cele 184.801 vecinătăți pe care nu le-a întâlnit niciodată.
+La regulile cu probabilități nicio rețea nu poate ghici celula exactă: pierderea pe test e
+comparată cu a regulii însăși, care e minimul posibil. O rulare durează câteva secunde
+(Sandpile, 82 s) pe CPU; rapoartele sunt în `results/networks/<id>/report.md`.
+
+Aplicația găsește aceste rețele după amprenta tabelului regulii, nu după nume, și
+antrenează la cerere, cu același cod, rețele pentru reguli noi (README-ul proiectului).
 
 ## Demonstrație cu modelul salvat
 
