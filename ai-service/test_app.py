@@ -56,9 +56,36 @@ class InterpretationServiceTests(unittest.TestCase):
         self.assertEqual(response["status"], "needs_clarification")
 
     def test_prediction_validation_is_exposed(self):
-        status, result = self.request(b'{}', path="/predict")
+        for path in ("/predict", "/rollout"):
+            with self.subTest(path=path):
+                status, result = self.request(b'{}', path=path)
+                self.assertEqual(status, 422)
+                self.assertIn("error", result)
+
+    def call(self, method, path):
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
+        try:
+            connection.request(method, path)
+            response = connection.getresponse()
+            return response.status, json.loads(response.read())
+        finally:
+            connection.close()
+
+    def test_lists_networks_and_guards_jobs_and_deletes(self):
+        status, response = self.call("GET", "/networks")
+        self.assertEqual(status, 200)
+        self.assertEqual(response["networks"][0]["id"], "life-like")
+        for method, path, expected in [("GET", "/train/missing", 404), ("DELETE", "/train/missing", 404),
+                                       ("DELETE", "/networks/missing", 404),
+                                       ("DELETE", "/networks/life-like", 422)]:
+            with self.subTest(method=method, path=path):
+                status, response = self.call(method, path)
+                self.assertEqual(status, expected)
+                self.assertIn("error", response)
+        status, response = self.request(b'{"network": "missing", "grid": [[0]], "steps": 1}', path="/rollout")
+        self.assertEqual(status, 404)
+        status, response = self.request(b'{}', path="/train")
         self.assertEqual(status, 422)
-        self.assertIn("error", result)
 
     def test_rejects_empty_missing_non_text_and_extra_fields(self):
         for payload in [{}, [], {"description": " \n "}, {"description": 12},

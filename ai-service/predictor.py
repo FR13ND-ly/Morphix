@@ -1,5 +1,3 @@
-"""Inference with the two dedicated L11 models; never calls an agent or API."""
-
 import copy
 import json
 import math
@@ -22,16 +20,26 @@ def canonical(value):
     return result
 
 
-def validate_request(payload):
+def same_definition(left, right):
+    left, right = canonical(left), canonical(right)
+    for definition in (left, right):
+        definition.pop("name", None)
+        for object_type in definition.get("object_types") or []:
+            if isinstance(object_type, dict):
+                object_type.pop("name", None)
+    return left == right
+
+
+def validate_request(payload, max_steps=50, max_cell_steps=200000):
     if not isinstance(payload, dict) or set(payload) != {"automaton", "world", "steps"}:
         raise ValueError("Expected automaton, world and steps only")
     steps = payload["steps"]
-    if type(steps) is not int or not 0 <= steps <= 50:
-        raise ValueError("NN comparison supports 0..50 steps")
+    if type(steps) is not int or not 0 <= steps <= max_steps:
+        raise ValueError(f"NN comparison supports 0..{max_steps} steps")
     name = None
     for candidate in ("game-of-life", "diffusion"):
         definition = json.loads((ROOT / f"backend/examples/{candidate}.json").read_text(encoding="utf-8"))["automaton"]
-        if canonical(payload["automaton"]) == canonical(definition):
+        if same_definition(payload["automaton"], definition):
             name = candidate
             break
     if name is None:
@@ -43,8 +51,8 @@ def validate_request(payload):
     if not isinstance(cells, list) or not cells or not isinstance(cells[0], list) or not cells[0]:
         raise ValueError("Grid must be non-empty")
     width = len(cells[0])
-    if len(cells) * width * max(1, steps) > 200000:
-        raise ValueError("NN comparison exceeds 200000 cell steps")
+    if len(cells) * width * max(1, steps) > max_cell_steps:
+        raise ValueError(f"NN comparison exceeds {max_cell_steps} cell steps")
     grid = []
     for row in cells:
         if not isinstance(row, list) or len(row) != width:
@@ -91,6 +99,59 @@ def load_model(name, torch):
         model.eval()
         MODELS[name] = model
     return MODELS[name]
+
+
+UNIVERSAL = {"life-like": {"bits": 18, "kernel": (3, 3)}, "elementary": {"bits": 8, "kernel": (1, 3)}}
+
+
+def rule_input(rule):
+    family = rule.get("family") if isinstance(rule, dict) else None
+    if family == "life-like" and set(rule) == {"family", "birth", "survival"}:
+        bits = [0] * 18
+        for offset, key in ((0, "birth"), (9, "survival")):
+            counts = rule[key]
+            if not isinstance(counts, list) or any(type(k) is not int or not 0 <= k <= 8 for k in counts):
+                raise ValueError(f"{key} must list neighbour counts 0..8")
+            for k in counts:
+                bits[offset + k] = 1
+        return family, bits
+    if family == "elementary" and set(rule) == {"family", "code"}:
+        code = rule["code"]
+        if type(code) is not int or not 0 <= code <= 255:
+            raise ValueError("code must be 0..255")
+        return family, [(code >> pattern) & 1 for pattern in range(8)]
+    raise ValueError("rule must be a life-like (birth, survival) or elementary (code) rule")
+
+
+def load_universal(family, torch):
+    key = f"universal/{family}"
+    if key not in MODELS:
+        nn, functional = torch.nn, torch.nn.functional
+
+        class RuleNet(nn.Module):
+            def __init__(self, bits, kernel, width):
+                super().__init__()
+                self.local = nn.Conv2d(1, width, kernel, padding=(kernel[0] // 2, kernel[1] // 2))
+                self.rule1 = nn.Linear(bits, width, bias=False)
+                self.mix = nn.Conv2d(width, width, 1)
+                self.rule2 = nn.Linear(bits, width, bias=False)
+                self.out = nn.Conv2d(width, 1, 1)
+
+            def forward(self, grids, rules):
+                hidden = functional.relu(self.local(grids) + self.rule1(rules)[:, :, None, None])
+                hidden = functional.relu(self.mix(hidden) + self.rule2(rules)[:, :, None, None])
+                return self.out(hidden)
+
+        checkpoint = torch.load(ROOT / f"experiments/results/universal/{family}/model.pt",
+                                map_location="cpu", weights_only=True)
+        spec = UNIVERSAL[family]
+        if checkpoint["family"] != family or checkpoint["rule_bits"] != spec["bits"]                 or tuple(checkpoint["kernel"]) != spec["kernel"]:
+            raise RuntimeError(f"The saved {family} network does not match this service")
+        model = RuleNet(spec["bits"], spec["kernel"], checkpoint["width"])
+        model.load_state_dict(checkpoint["state_dict"])
+        model.eval()
+        MODELS[key] = model
+    return MODELS[key]
 
 
 def predict(payload):
