@@ -9,23 +9,52 @@ import {
   Rule,
 } from './simulation.models';
 
+export interface RuleParts {
+  target: 'Celulă' | 'Agent';
+  always: boolean;
+  condition: string;
+  chance: string;
+  actions: string[];
+}
+
 @Pipe({
   name: 'ruleSummary',
 })
 export class RuleSummaryPipe implements PipeTransform {
   transform(rule: Rule, types: ObjectType[]): string {
     const target = rule.target === 'cell' ? 'Celulă' : 'Agent';
+    return `${target}: ${this.condition(rule.condition, types)}. Probabilitate: ${this.chance(rule, types)}. Acțiuni: ${rule.actions.map((action) => this.action(action, types)).join('; ')}.`;
+  }
+
+  parts(rule: Rule, types: ObjectType[]): RuleParts {
+    const condition = rule.condition;
+    const always =
+      condition.kind === 'always' || (condition.kind === 'all' && condition.args.length === 0);
+    const text =
+      (condition.kind === 'all' || condition.kind === 'any') && condition.args.length > 0
+        ? condition.args
+            .map((child) => this.condition(child, types))
+            .join(condition.kind === 'all' ? ' și ' : ' sau ')
+        : this.condition(condition, types);
+    return {
+      target: rule.target === 'cell' ? 'Celulă' : 'Agent',
+      always,
+      condition: always ? 'la fiecare pas' : text,
+      chance: this.chance(rule, types),
+      actions: rule.actions.map((action) => this.action(action, types)),
+    };
+  }
+
+  private chance(rule: Rule, types: ObjectType[]) {
     const probability =
       typeof rule.probability === 'number'
         ? rule.probability
         : rule.probability.kind === 'constant'
           ? rule.probability.args
           : null;
-    const chance =
-      probability === null
-        ? this.expression(rule.probability as Expression, types)
-        : `${Number((probability * 100).toPrecision(12))}%`;
-    return `${target}: ${this.condition(rule.condition, types)}. Probabilitate: ${chance}. Acțiuni: ${rule.actions.map((action) => this.action(action, types)).join('; ')}.`;
+    return probability === null
+      ? this.expression(rule.probability as Expression, types)
+      : `${Number((probability * 100).toPrecision(12))}%`;
   }
 
   private typeName(id: number, types: ObjectType[]) {
@@ -152,5 +181,16 @@ export class RuleSummaryPipe implements PipeTransform {
         return `încearcă crearea unui agent de tip ${this.typeName(action.type_id, types)} la (${expr(action.row_offset)}, ${expr(action.col_offset)})${properties ? ', cu ' + properties : ''}`;
       }
     }
+  }
+}
+
+@Pipe({
+  name: 'ruleParts',
+})
+export class RulePartsPipe implements PipeTransform {
+  private readonly summary = new RuleSummaryPipe();
+
+  transform(rule: Rule, types: ObjectType[]): RuleParts {
+    return this.summary.parts(rule, types);
   }
 }

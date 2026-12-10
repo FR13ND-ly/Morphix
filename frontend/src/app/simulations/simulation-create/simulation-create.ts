@@ -1,9 +1,22 @@
-import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
+import { Component, computed, DestroyRef, effect, inject, signal } from '@angular/core';
 import { KeyValuePipe } from '@angular/common';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
-import { Router } from '@angular/router';
-import { finalize, Observable, Subscription, switchMap } from 'rxjs';
+import { Router, RouterLink } from '@angular/router';
+import {
+  catchError,
+  combineLatest,
+  finalize,
+  map,
+  Observable,
+  of,
+  startWith,
+  Subscription,
+  switchMap,
+} from 'rxjs';
+import { NetworksApi } from '../../networks/networks-api';
+import { NetworkMatch } from '../../networks/networks.models';
+import { NetworkTraining } from '../../networks/network-training';
 import { SimulationsApi, simulationErrorMessage } from '../simulations-api';
 import {
   InitialTypeSettings,
@@ -13,17 +26,26 @@ import {
   World,
 } from '../simulation.models';
 import { WorldInitializer } from '../world-initializer';
-import { RuleSummaryPipe } from '../rule-summary-pipe';
+import { RulePartsPipe } from '../rule-summary-pipe';
 import { DESCRIPTION_EXAMPLES, DescriptionExample } from '../description-examples';
 
+const TYPE_COLORS = [
+  'var(--world-empty)',
+  'var(--world-filled)',
+  'var(--world-type-2)',
+  'var(--world-type-3)',
+  'var(--world-type-4)',
+];
+
 @Component({
-  imports: [ReactiveFormsModule, RuleSummaryPipe, KeyValuePipe],
+  imports: [ReactiveFormsModule, RulePartsPipe, KeyValuePipe, NetworkTraining, RouterLink],
   selector: 'app-simulation-create',
   styleUrl: './simulation-create.css',
   templateUrl: './simulation-create.html',
 })
 export class SimulationCreate {
   private readonly api = inject(SimulationsApi);
+  private readonly networks = inject(NetworksApi);
   private readonly initializer = inject(WorldInitializer);
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
@@ -102,6 +124,32 @@ export class SimulationCreate {
     { id: 'rule-30', name: 'Rule 30' },
   ];
   readonly descriptionExamples = DESCRIPTION_EXAMPLES;
+  readonly trainingOpen = signal(false);
+  readonly trainingShown = computed(() => {
+    const state = this.networkMatch();
+    const automaton = this.automaton();
+    if (this.networks.isFor(automaton) && (this.networks.job() || this.networks.starting()))
+      return true;
+    if (state?.status !== 'ready' || !state.match.trainable) return false;
+    return this.trainingOpen() || !state.match.network;
+  });
+  readonly fittingNetworks = computed(() => {
+    const state = this.networkMatch();
+    return state?.status === 'ready' ? state.match.networks.filter((option) => option.fits) : [];
+  });
+  readonly otherNetworks = computed(() => {
+    const state = this.networkMatch();
+    return state?.status === 'ready' ? state.match.networks.filter((option) => !option.fits) : [];
+  });
+  readonly chosenNetwork = signal<string | null>(null);
+  readonly selectedNetwork = computed(() => {
+    const fitting = this.fittingNetworks();
+    const chosen = this.chosenNetwork();
+    return fitting.some((option) => option.id === chosen) ? chosen : (fitting[0]?.id ?? null);
+  });
+  readonly networkMatch = signal<
+    { status: 'loading' } | { status: 'ready'; match: NetworkMatch } | { status: 'error'; message: string } | null
+  >(null);
 
   constructor() {
     this.destroyRef.onDestroy(() => this.requestSubscription?.unsubscribe());
@@ -109,6 +157,33 @@ export class SimulationCreate {
     this.description.valueChanges
       .pipe(takeUntilDestroyed())
       .subscribe(() => this.clearConfiguration());
+    combineLatest([toObservable(this.automaton), toObservable(this.networks.changes)])
+      .pipe(
+        switchMap(([automaton]) =>
+          automaton
+            ? this.networks.match(automaton).pipe(
+                map((match) => ({ status: 'ready' as const, match })),
+                catchError((error: unknown) =>
+                  of({ status: 'error' as const, message: simulationErrorMessage(error) }),
+                ),
+                startWith({ status: 'loading' as const }),
+              )
+            : of(null),
+        ),
+        takeUntilDestroyed(),
+      )
+      .subscribe((state) => this.networkMatch.set(state));
+    effect(() => {
+      const job = this.networks.job();
+      if (job?.status === 'done' && job.network && this.networks.isFor(this.automaton())) {
+        this.chosenNetwork.set(job.network);
+        this.trainingOpen.set(false);
+      }
+    });
+  }
+
+  chooseNetwork(event: Event) {
+    this.chosenNetwork.set((event.target as HTMLSelectElement).value);
   }
 
   interpret() {
@@ -168,6 +243,30 @@ export class SimulationCreate {
     return this.automaton()?.object_types.find((type) => type.id === id)?.name ?? `#${id}`;
   }
 
+  typeColor(index: number) {
+    return TYPE_COLORS[index % TYPE_COLORS.length];
+  }
+
+  readonly facts = computed(() => {
+    const definition = this.automaton();
+    if (!definition) return null;
+    const offsets = new Set(definition.neighborhood.offsets.map(([row, col]) => `${row},${col}`));
+    const count = offsets.size;
+    const has = (keys: string[]) => keys.every((key) => offsets.has(key));
+    const vonNeumann = ['-1,0', '1,0', '0,-1', '0,1'];
+    const neighborhood =
+      count === 8 && has([...vonNeumann, '-1,-1', '-1,1', '1,-1', '1,1'])
+        ? 'Moore, 8 vecini'
+        : count === 4 && has(vonNeumann)
+          ? 'von Neumann, 4 vecini'
+          : `${count} ${count === 1 ? 'vecin' : 'vecini'}`;
+    const borders =
+      definition.boundary.kind === 'wrap'
+        ? 'circulare'
+        : `fixe, „${this.typeName(definition.boundary.state.type_id)}” în afară`;
+    return { neighborhood, borders };
+  });
+
   validate() {
     if (this.busy() || this.editingGrid()) return;
     const request = this.prepareRequest();
@@ -209,7 +308,12 @@ export class SimulationCreate {
         finalize(() => this.busy.set(null)),
       )
       .subscribe({
-        next: (response) => void this.router.navigate(['/simulations', response.id]),
+        next: (response) => {
+          const model = this.selectedNetwork();
+          void (model && model !== this.fittingNetworks()[0]?.id
+            ? this.router.navigate(['/simulations', response.id], { queryParams: { model } })
+            : this.router.navigate(['/simulations', response.id]));
+        },
         error: (error: unknown) => this.error.set(simulationErrorMessage(error)),
       });
   }
@@ -424,6 +528,8 @@ export class SimulationCreate {
   }
 
   private clearConfiguration() {
+    this.chosenNetwork.set(null);
+    this.trainingOpen.set(false);
     this.requestSubscription?.unsubscribe();
     this.configuration.set(null);
     this.interpretation.set(null);

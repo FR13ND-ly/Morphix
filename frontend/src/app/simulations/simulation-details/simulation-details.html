@@ -1,38 +1,59 @@
 @if (loading()) {
-  <h1 class="text-[22px] font-semibold">Simulare</h1>
+  <h1 class="page-title">Simulare</h1>
   <p class="status-message" role="status">Se încarcă simularea…</p>
 } @else if (error()) {
-  <h1 class="text-[22px] font-semibold">Simulare indisponibilă</h1>
+  <h1 class="page-title">Simulare indisponibilă</h1>
   <p class="status-message status-error" role="alert">{{ error() }}</p>
 } @else if (simulation(); as saved) {
-  <div class="mb-6 flex flex-wrap items-center justify-between gap-4">
-    <div>
-      <h1 class="text-[22px] font-semibold">{{ saved.request.automaton.name }}</h1>
-      <p class="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-        #{{ saved.id }} · {{ saved.created_at | date: 'dd.MM, HH:mm' }} · seed
-        {{ saved.request.seed }}
+  <div class="mb-6 flex flex-wrap items-end justify-between gap-4">
+    <div class="min-w-0">
+      <a routerLink="/simulations" class="text-sm text-accent hover:underline">← Toate simulările</a>
+      <h1 class="page-title mt-1.5">{{ saved.request.automaton.name }}</h1>
+      <p class="mt-1.5 text-sm text-ink-3 tabular-nums">
+        #{{ saved.id }} · {{ saved.created_at | date: 'dd.MM.yyyy, HH:mm' }} · seed {{ saved.request.seed }}
+        @if (generation(); as snapshot) {
+          · grilă {{ snapshot.world.cells.length }} × {{ snapshot.world.cells[0].length }}
+        }
       </p>
     </div>
-    <button
-      type="button"
-      class="button text-red-700 dark:text-red-300"
-      [disabled]="deleting() || confirmingDelete()"
-      (click)="askDelete()"
-    >
-      Șterge
-    </button>
+    <div class="flex flex-wrap gap-2">
+      <button
+        type="button"
+        class="button button-primary"
+        aria-haspopup="dialog"
+        [disabled]="deleting() || confirmingDelete()"
+        (click)="openQuestions(questionsDialog)"
+      >
+        Întrebări
+      </button>
+      <button
+        type="button"
+        class="button"
+        aria-haspopup="dialog"
+        (click)="configDialog.showModal()"
+      >
+        Configurația
+      </button>
+      <button
+        type="button"
+        class="button button-quiet-danger"
+        [disabled]="deleting() || confirmingDelete()"
+        (click)="askDelete()"
+      >
+        Șterge
+      </button>
+    </div>
   </div>
 
   @if (confirmingDelete()) {
-    <div class="mb-6" role="group" aria-label="Confirmă ștergerea simulării">
+    <div
+      class="notice notice-danger mb-6 flex flex-wrap items-center justify-between gap-3"
+      role="group"
+      aria-label="Confirmă ștergerea simulării"
+    >
       <p>Ștergi simularea „{{ saved.request.automaton.name }}” și toate generațiile ei salvate?</p>
-      <div class="mt-3 flex flex-wrap gap-2.5">
-        <button
-          type="button"
-          class="button border-red-700 bg-red-700 text-white dark:border-red-300 dark:bg-red-300 dark:text-red-950"
-          [disabled]="deleting()"
-          (click)="confirmDelete()"
-        >
+      <div class="flex flex-wrap gap-2.5">
+        <button type="button" class="button button-danger" [disabled]="deleting()" (click)="confirmDelete()">
           {{ deleting() ? 'Se șterge…' : 'Șterge definitiv' }}
         </button>
         <button type="button" class="button" [disabled]="deleting()" (click)="cancelDelete()">
@@ -40,309 +61,594 @@
         </button>
       </div>
       @if (deleteError()) {
-        <p class="status-message status-error" role="alert">{{ deleteError() }}</p>
+        <p class="status-message status-error mt-0 w-full" role="alert">{{ deleteError() }}</p>
       }
     </div>
   }
 
-  @if (generation(); as snapshot) {
-    <h2 class="sr-only">Generația {{ snapshot.generation }}</h2>
-    <nav aria-label="Generații salvate" class="mb-5 flex flex-wrap items-center gap-2.5">
-      <label class="flex items-center gap-2 text-neutral-600 dark:text-neutral-400">
-        Generația
-        <select
-          class="form-input w-20"
-          [disabled]="preview() !== null || advancing() || confirmingDelete() || deleting()"
-          (change)="changeFrame($event)"
-          aria-label="Generația afișată"
-        >
-          @for (frame of saved.history; track frame.generation; let index = $index) {
-            <option [value]="index" [selected]="index === selectedIndex()">
-              {{ frame.generation }}
-            </option>
+  <section class="section flex min-w-0 flex-col gap-5" aria-label="Evoluția simulării">
+    @if (generation(); as snapshot) {
+      <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-3">
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-3">
+          <h2 class="text-2xl font-semibold tabular-nums">Generația {{ snapshot.generation }}</h2>
+          @if (fittingChoices().length > 0) {
+            <div class="flex items-center gap-x-3 text-sm">
+              <select
+                class="form-input w-44"
+                aria-label="Rețeaua neuronală comparată cu simulatorul"
+                title="Rețeaua neuronală comparată cu simulatorul"
+                [disabled]="networkStatus() === 'loading'"
+                (change)="chooseNetwork($event)"
+              >
+                <optgroup label="Se potrivesc regulii">
+                  @for (option of fittingChoices(); track option.id) {
+                    <option [value]="option.id" [selected]="option.id === network()?.network">
+                      {{ option.name }}
+                    </option>
+                  }
+                </optgroup>
+                @if (otherChoices().length > 0) {
+                  <optgroup label="Nu se potrivesc">
+                    @for (option of otherChoices(); track option.id) {
+                      <option [value]="option.id" disabled>
+                        {{ option.name }} — {{ option.reason }}
+                      </option>
+                    }
+                  </optgroup>
+                }
+              </select>
+            </div>
           }
-        </select>
-      </label>
-      <button
-        class="button"
-        type="button"
-        aria-label="Generația anterioară"
-        [disabled]="
-          preview() !== null ||
-          advancing() ||
-          selectedIndex() === 0 ||
-          confirmingDelete() ||
-          deleting()
-        "
-        (click)="selectFrame(selectedIndex() - 1)"
-      >
-        ← Înapoi
-      </button>
-      <button
-        class="button"
-        type="button"
-        aria-label="Generația următoare"
-        [disabled]="preview() !== null || advancing() || confirmingDelete() || deleting()"
-        (click)="next()"
-      >
-        Înainte →
-      </button>
-      <button
-        class="button min-w-24"
-        [class.button-primary]="!playing()"
-        type="button"
-        [attr.aria-pressed]="playing()"
-        [disabled]="
-          !playing() &&
-          (preview() !== null || bulkTarget() !== null || confirmingDelete() || deleting())
-        "
-        (click)="togglePlay()"
-      >
-        {{ playing() ? '❚❚ Pauză' : '▶ Redă' }}
-      </button>
-      <label class="flex items-center gap-2 text-neutral-600 dark:text-neutral-400">
-        Viteză
-        <select class="form-input" [formControl]="playDelay" aria-label="Viteza redării">
-          <option [ngValue]="700">lent</option>
-          <option [ngValue]="250">normal</option>
-          <option [ngValue]="80">rapid</option>
-        </select>
-      </label>
-      <span
-        class="relative inline-flex h-5 w-40 items-center gap-2 text-sm tabular-nums text-neutral-600 dark:text-neutral-400"
-        role="status"
-        [attr.aria-busy]="prefetching()"
-      >
-        <span
-          aria-hidden="true"
-          class="size-3 shrink-0 rounded-full border-2 border-current border-r-transparent"
-          [class.animate-spin]="prefetching()"
-          [class.invisible]="!prefetching()"
-        ></span>
-        {{ saved.request.generations }} calculate
-        <span class="sr-only">{{ prefetching() ? 'Se pregătesc generații în avans.' : '' }}</span>
-      </span>
-    </nav>
-    @if (preview()) {
-      <p class="mb-4 text-sm" role="status">
-        Previzualizare din analiză: generația {{ snapshot.generation }}. Simularea salvată nu a fost
-        modificată.
-        <button type="button" class="button ml-2" (click)="returnToSaved()">
-          Înapoi la simulare
-        </button>
-      </p>
-    }
-    <div class="mb-4 flex flex-wrap items-end gap-2.5">
-      <label class="text-sm"
-        >Pași înainte
-        <input
-          aria-label="Număr de pași"
-          class="form-input ml-2 w-24"
-          type="number"
-          min="1"
-          step="1"
-          [formControl]="bulkCount"
-        />
-      </label>
-      <button
-        type="button"
-        class="button"
-        [disabled]="preview() !== null || advancing() || confirmingDelete() || deleting()"
-        (click)="advanceMany()"
-      >
-        Calculează pașii
-      </button>
-      @if (bulkTarget() !== null) {
-        <span class="text-sm" role="status">Până la generația {{ bulkTarget() }}</span>
-        <button type="button" class="button" (click)="stopAdvance()">Oprește</button>
-      }
-    </div>
-    @if (stepError()) {
-      <p class="status-message status-error mb-4" role="alert">{{ stepError() }}</p>
-    }
-    @if (saved.request.save_history === false) {
-      <p class="mb-4 text-sm text-neutral-600 dark:text-neutral-400">
-        Generațiile intermediare nu au fost păstrate.
-      </p>
-    }
-
-    <div class="grid items-start gap-7 md:grid-cols-[minmax(0,440px)_minmax(0,1fr)]">
-      <div class="min-w-0">
-        @if (propertyNames().length > 0) {
-          <label class="mb-3 block text-sm"
-            >Culoare
-            <select
-              class="form-input ml-2"
-              [formControl]="colorProperty"
-              aria-label="Proprietate afișată"
+        </div>
+        <nav
+          aria-label="Generații salvate"
+          class="toolbar flex flex-wrap items-center gap-x-2.5 gap-y-2"
+        >
+          <div class="flex items-center gap-1.5">
+            <button
+              class="button w-9 px-0"
+              type="button"
+              aria-label="Generația anterioară"
+              [disabled]="advancing() || selectedIndex() === 0 || confirmingDelete() || deleting()"
+              (click)="selectFrame(selectedIndex() - 1)"
             >
-              <option value="">Tipul celulei</option>
-              @for (name of propertyNames(); track name) {
-                <option [value]="name">{{ name }}</option>
+              <svg
+                aria-hidden="true"
+                class="size-[18px]"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M15 6l-6 6 6 6" />
+              </svg>
+            </button>
+            <button
+              class="button w-9 px-0"
+              type="button"
+              aria-label="Generația următoare"
+              [disabled]="advancing() || confirmingDelete() || deleting()"
+              (click)="next()"
+            >
+              <svg
+                aria-hidden="true"
+                class="size-[18px]"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M9 6l6 6-6 6" />
+              </svg>
+            </button>
+            <button
+              class="button min-w-24"
+              [class.button-strong]="!playing()"
+              type="button"
+              [attr.aria-pressed]="playing()"
+              [disabled]="!playing() && (confirmingDelete() || deleting())"
+              (click)="togglePlay()"
+            >
+              @if (playing()) {
+                <svg aria-hidden="true" class="size-4" viewBox="0 0 24 24" fill="currentColor">
+                  <rect x="6" y="5" width="4" height="14" rx="1" />
+                  <rect x="14" y="5" width="4" height="14" rx="1" />
+                </svg>
+                Pauză
+              } @else {
+                <svg aria-hidden="true" class="size-4" viewBox="0 0 24 24" fill="currentColor">
+                  <path
+                    d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"
+                  />
+                </svg>
+                Redă
+              }
+            </button>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <select
+              class="form-input"
+              [disabled]="advancing() || confirmingDelete() || deleting()"
+              (change)="changeFrame($event)"
+              aria-label="Generația afișată"
+            >
+              @for (frame of saved.history; track frame.generation; let index = $index) {
+                <option [value]="index" [selected]="index === selectedIndex()">
+                  gen. {{ frame.generation }}
+                </option>
               }
             </select>
-          </label>
-          @if (colorProperty.value) {
-            <p class="mb-2 text-xs text-neutral-500">
-              Deschis = minimul declarat, închis = maximul declarat. Celulele fără această
-              proprietate păstrează culoarea tipului.
-            </p>
-          }
-        }
-        <div class="max-h-[32rem] overflow-auto">
-          <div
-            class="grid gap-px border border-neutral-300 bg-neutral-300 dark:border-neutral-600 dark:bg-neutral-600"
-            [style.width.px]="gridWidth()"
-            [style.grid-template-columns]="
-              'repeat(' + snapshot.world.cells[0].length + ', minmax(0, 1fr))'
-            "
-            role="group"
-            aria-label="Grila simulării"
-          >
-            @for (row of snapshot.world.cells; track $index; let rowIndex = $index) {
-              @for (cell of row; track $index; let colIndex = $index) {
-                <button
-                  type="button"
-                  class="world-cell"
-                  [style.background-color]="cellColor(cell)"
-                  [attr.aria-label]="
-                    'Celula ' + rowIndex + ', ' + colIndex + ': ' + typeName(cell.type_id)
-                  "
-                  [attr.aria-pressed]="
-                    selectedCell()?.row === rowIndex && selectedCell()?.col === colIndex
-                  "
-                  (click)="selectedCell.set({ row: rowIndex, col: colIndex })"
-                >
-                  @if (agentsByCell().has(rowIndex + ',' + colIndex)) {
-                    <span
-                      aria-hidden="true"
-                      class="absolute top-1/2 left-1/2 size-1/2 min-h-1.5 min-w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-blue-700 ring-1 ring-white dark:bg-blue-200 dark:ring-neutral-900"
-                    ></span>
-                  }
-                </button>
-              }
-            }
+            <select class="form-input" [formControl]="playDelay" aria-label="Viteza redării">
+              <option [ngValue]="700">lent</option>
+              <option [ngValue]="250">normal</option>
+              <option [ngValue]="80">rapid</option>
+            </select>
           </div>
-        </div>
-        <ul
-          aria-label="Tipuri de obiecte"
-          class="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-xs text-neutral-600 dark:text-neutral-400"
-        >
-          @for (type of saved.request.automaton.object_types; track type.id) {
-            <li class="flex items-center gap-1.5">
-              <span
-                class="size-2.5 border border-neutral-300 dark:border-neutral-600"
-                [style.background-color]="typeColor(type.id)"
-                aria-hidden="true"
-              ></span
-              >{{ type.id }} — {{ type.name }}
-            </li>
+          <form class="flex items-center" (submit)="$event.preventDefault(); toggleAdding()">
+            <input
+              class="form-input relative w-16 rounded-r-none tabular-nums focus:z-10"
+              type="number"
+              min="1"
+              max="1000"
+              [formControl]="addCount"
+              aria-label="Câte generații noi"
+            />
+            <button
+              type="submit"
+              class="button relative -ml-px min-w-36 rounded-l-none focus:z-10"
+              [disabled]="confirmingDelete() || deleting()"
+            >
+              {{ adding() ? 'Oprește' : 'Adaugă generații' }}
+            </button>
+          </form>
+          <span
+            class="relative inline-flex h-5 items-center gap-2 text-sm text-ink-3 tabular-nums"
+            role="status"
+            [attr.aria-busy]="prefetching()"
+          >
+            <span
+              aria-hidden="true"
+              class="size-3 shrink-0 rounded-full border-2 border-current border-r-transparent"
+              [class.animate-spin]="prefetching()"
+              [class.invisible]="!prefetching()"
+            ></span>
+            {{ saved.request.generations }} calculate
+            <span class="sr-only">{{ prefetching() ? 'Se pregătesc generații în avans.' : '' }}</span>
+          </span>
+        </nav>
+      </div>
+      @if (stepError()) {
+        <p class="status-message status-error mt-0" role="alert">{{ stepError() }}</p>
+      }
+      @if (saved.request.save_history === false) {
+        <p class="hint">Generațiile intermediare nu au fost păstrate.</p>
+      }
+      @if (fittingChoices().length === 0 && (networkChoices().length > 0 || networkOff())) {
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+          @if (networkOff()) {
+            <p class="text-ink-2">Fără comparație cu o rețea neuronală. {{ networkOff() }}</p>
           }
-          @if (snapshot.world.agents.length > 0) {
-            <li class="flex items-center gap-1.5">
+          @if (networkTrainable() && fittingChoices().length === 0) {
+            <a
+              routerLink="/networks"
+              [queryParams]="{ train: saved.id }"
+              class="text-accent hover:underline"
+              >Antrenează o rețea nouă pentru această regulă</a
+            >
+          }
+          <a routerLink="/networks" class="text-accent hover:underline">Toate rețelele</a>
+        </div>
+      }
+      @if (networkStatus() === 'loading') {
+        <p class="hint" role="status">Se pregătește comparația cu rețeaua neuronală…</p>
+      }
+      @if (networkStatus() === 'error') {
+        <div class="notice notice-warning flex flex-wrap items-center gap-3 text-sm" role="status">
+          <p>{{ networkError() }}</p>
+          <button type="button" class="button" (click)="loadNetwork()">Reîncearcă</button>
+        </div>
+      }
+
+      @if (networkView()) {
+        @if (comparison() === 'values') {
+          <div class="grid gap-6 md:grid-cols-3">
+            <figure class="flex min-w-0 flex-col gap-2">
+              <figcaption class="min-h-12">
+                <span class="font-semibold">Simulatorul</span>
+                @if (valueView(); as view) {
+                  <span class="hint block tabular-nums"
+                    >{{ valueName() }}: deschis {{ view.low }}, închis {{ view.high }}</span
+                  >
+                }
+              </figcaption>
+              @if (valueView(); as view) {
+                <app-cell-grid [colors]="view.simulator" label="Valorile simulatorului" />
+              } @else {
+                <div class="aspect-square bg-muted"></div>
+              }
+            </figure>
+            <figure class="flex min-w-0 flex-col gap-2">
+              <figcaption class="min-h-12">
+                <span class="font-semibold">Rețeaua neuronală</span>
+                <span class="hint block">Pornește din generația 0, fără simulator.</span>
+              </figcaption>
+              @if (valueView(); as view) {
+                <app-cell-grid
+                  [colors]="view.network"
+                  [marked]="view.wrong"
+                  label="Valorile prezise de rețea"
+                />
+              } @else if (networkBeyond() !== null) {
+                <div
+                  class="grid aspect-square place-items-center bg-muted p-6 text-center text-sm text-ink-3"
+                >
+                  Pe grila asta, rețeaua merge până la generația {{ networkBeyond() }}.
+                </div>
+              } @else {
+                <div
+                  class="grid aspect-square place-items-center bg-muted text-sm text-ink-3"
+                  role="status"
+                >
+                  Se calculează…
+                </div>
+              }
+            </figure>
+            <figure class="flex min-w-0 flex-col gap-2">
+              <figcaption class="min-h-12">
+                <span class="font-semibold">Diferențe</span>
+                <span class="hint block tabular-nums">{{ valueView()?.text ?? '—' }}</span>
+              </figcaption>
+              @if (valueView(); as view) {
+                <app-cell-grid
+                  [colors]="view.errors"
+                  label="Celulele în care rețeaua diferă de simulator"
+                />
+              } @else {
+                <div class="aspect-square bg-muted"></div>
+              }
+            </figure>
+          </div>
+        } @else {
+          <div class="grid gap-6 md:grid-cols-3">
+            <figure class="flex min-w-0 flex-col gap-2">
+              <figcaption class="min-h-12 flex-1 font-semibold">Simulatorul</figcaption>
+              <app-cell-grid [colors]="simulatorColors()" label="Grila simulatorului" />
+            </figure>
+            <figure class="flex min-w-0 flex-col gap-2">
+              <figcaption class="min-h-12 flex-1">
+                <span class="font-semibold">Rețeaua neuronală</span>
+                <span class="hint block">
+                  {{
+                    snapshot.generation === 0
+                      ? 'Generația 0 e intrarea rețelei: lumea inițială.'
+                      : comparison() === 'proportions'
+                        ? 'Pornește din generația 0 și trage la sorți cu șansele pe care le-a învățat.'
+                        : 'Pornește din generația 0, fără simulator.'
+                  }}
+                </span>
+              </figcaption>
+              @if (networkGrid()) {
+                <app-cell-grid
+                  [colors]="networkColors()"
+                  [marked]="comparison() === 'cells' ? wrongCells() : null"
+                  label="Grila prezisă de rețea"
+                />
+              } @else if (networkBeyond() !== null) {
+                <div
+                  class="grid aspect-square place-items-center bg-muted p-6 text-center text-sm text-ink-3"
+                >
+                  Pe grila asta, rețeaua merge până la generația {{ networkBeyond() }}.
+                </div>
+              } @else {
+                <div
+                  class="grid aspect-square place-items-center bg-muted text-sm text-ink-3"
+                  role="status"
+                >
+                  Se calculează…
+                </div>
+              }
+            </figure>
+            <figure class="flex min-w-0 flex-col gap-2">
+              <figcaption class="min-h-12 flex-1">
+                <span class="font-semibold">Diferențe</span>
+                <span class="hint block tabular-nums">{{
+                  comparison() === 'proportions' && snapshot.generation > 0
+                    ? differenceText() +
+                      ' — firesc: fiecare trage la sorți separat; comparația e la proporții, mai jos.'
+                    : differenceText()
+                }}</span>
+              </figcaption>
+              @if (wrongCells()) {
+                <app-cell-grid
+                  [colors]="differenceColors()"
+                  label="Celulele în care rețeaua diferă de simulator"
+                />
+              } @else {
+                <div class="aspect-square bg-muted"></div>
+              }
+            </figure>
+          </div>
+        }
+        <ul aria-label="Legendă" class="flex flex-wrap justify-center gap-2 text-sm">
+          @if (comparison() !== 'values') {
+            @for (type of saved.request.automaton.object_types; track type.id) {
+              <li class="tag">
+                <span
+                  class="size-3 border border-line-strong"
+                  [style.background-color]="typeColor(type.id)"
+                  aria-hidden="true"
+                ></span
+                >{{ type.name }}
+              </li>
+            }
+          }
+          @if (comparison() !== 'proportions') {
+            <li class="tag">
               <span
-                class="size-2 rounded-full bg-blue-700 dark:bg-blue-200"
+                class="size-3 bg-surface shadow-[inset_0_0_0_2px_var(--error-cell)]"
                 aria-hidden="true"
               ></span
-              >Agent
+              >prezisă greșit
             </li>
           }
         </ul>
-        @if (spaceTime(); as diagram) {
-          <section class="mt-6" aria-labelledby="space-time-title">
-            <h3 id="space-time-title" class="text-base font-semibold">Diagramă spațiu-timp</h3>
-            <p class="mb-2 text-xs text-neutral-600 dark:text-neutral-400">
-              Fiecare rând este o generație salvată (de sus în jos, de la {{ diagram.generations[0] }}).
-              Click pe un rând deschide generația.
-            </p>
-            <svg
-              class="block h-auto w-full border border-neutral-300 dark:border-neutral-600"
-              [attr.viewBox]="'0 0 ' + diagram.width + ' ' + diagram.height"
-              shape-rendering="crispEdges"
-              role="img"
-              aria-label="Generațiile salvate, una pe rând"
-            >
-              <rect [attr.width]="diagram.width" [attr.height]="diagram.height" fill="var(--world-empty)" />
-              @for (cell of diagram.cells; track $index) {
-                <rect [attr.x]="cell.col" [attr.y]="cell.row" width="1" height="1" [attr.fill]="cell.color" />
-              }
-              @for (generation of diagram.generations; track generation; let row = $index) {
-                <rect
-                  [attr.y]="row"
-                  [attr.width]="diagram.width"
-                  height="1"
-                  class="cursor-pointer"
-                  [attr.fill]="generation === snapshot.generation ? 'var(--series-1)' : 'transparent'"
-                  [attr.fill-opacity]="generation === snapshot.generation ? 0.35 : 0"
-                  (click)="showGeneration(generation)"
-                >
-                  <title>Generația {{ generation }}</title>
-                </rect>
-              }
-            </svg>
-          </section>
-        }
-      </div>
-
-      <aside aria-label="Inspector celulă" class="min-w-0 text-sm">
-        @if (population(); as chart) {
-          <section class="mb-6" aria-labelledby="population-title">
-            <h3 id="population-title" class="text-base font-semibold">Evoluția pe generații</h3>
-            <p class="mb-2 text-xs text-neutral-600 dark:text-neutral-400">
-              Numărul de celule și agenți din fiecare tip, în generațiile salvate. Click pe grafic
-              deschide generația.
-            </p>
-            <app-line-chart
-              [x]="chart.x"
-              [series]="chart.series"
-              [marker]="snapshot.generation"
-              [clickable]="preview() === null && !advancing()"
-              xLabel="generația"
-              ariaLabel="Numărul de obiecte din fiecare tip pe generații"
-              [height]="190"
+        @if (network(); as rollout) {
+          @if (comparison() === 'cells') {
+            <app-network-chart
+              [generations]="rollout.generations"
+              [current]="snapshot.generation"
+              [background]="background()"
+              [title]="saved.request.automaton.object_types.length === 2 ? 'Celule vii în timp' : 'Celule ocupate în timp'"
               (pick)="showGeneration($event)"
             />
-          </section>
-        }
-        <h3 class="text-base font-semibold">Celulă</h3>
-        @if (inspectedState(); as state) {
-          <p class="mt-2">Celula ({{ selectedCell()!.row }}, {{ selectedCell()!.col }})</p>
-          <p class="mt-1 text-neutral-600 dark:text-neutral-400">
-            {{ state.type_id }} — {{ typeName(state.type_id) }}
-          </p>
-          <dl class="mt-3 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5">
-            @for (property of state.properties | keyvalue; track property.key) {
-              <dt class="break-all text-neutral-600 dark:text-neutral-400">{{ property.key }}</dt>
-              <dd class="break-all tabular-nums">{{ property.value }}</dd>
-            } @empty {
-              <dt class="col-span-2 text-neutral-600 dark:text-neutral-400">
-                Fără proprietăți numerice.
-              </dt>
-            }
-          </dl>
-          @for (agent of inspectedAgents(); track agent.id) {
-            <div class="mt-4">
-              <h4 class="font-semibold">
-                Agent #{{ agent.id }} · {{ typeName(agent.state.type_id) }}
-              </h4>
-              <pre class="json-output">{{ agent.state.properties | json }}</pre>
-            </div>
+          } @else {
+            <section
+              class="flex flex-col gap-3 border-t border-line-soft pt-5"
+              aria-labelledby="pair-charts-title"
+            >
+              <div class="flex flex-wrap items-center gap-x-5 gap-y-1.5">
+                <h3 id="pair-charts-title" class="font-semibold">
+                  {{ comparison() === 'values' ? 'Media pe grilă în timp' : 'Proporția fiecărui tip în timp' }}
+                </h3>
+                <span class="inline-flex items-center gap-2 text-sm text-ink-2">
+                  <svg aria-hidden="true" width="24" height="10" viewBox="0 0 24 10">
+                    <line x1="0" y1="5" x2="24" y2="5" stroke="var(--series-1)" stroke-width="2.5" stroke-linecap="round" />
+                  </svg>
+                  Simulatorul
+                </span>
+                <span class="inline-flex items-center gap-2 text-sm text-ink-2">
+                  <svg aria-hidden="true" width="24" height="10" viewBox="0 0 24 10">
+                    <line x1="0" y1="5" x2="24" y2="5" stroke="var(--series-2)" stroke-width="2" stroke-dasharray="6 5" />
+                  </svg>
+                  Rețeaua, din generația 0
+                </span>
+              </div>
+              @if (comparison() === 'values') {
+                <div class="grid gap-6 md:grid-cols-2">
+                  <app-pair-chart
+                    [title]="valueName()"
+                    [rows]="valueRows()"
+                    [current]="snapshot.generation"
+                    (pick)="showGeneration($event)"
+                  />
+                </div>
+              } @else {
+                <div class="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+                  @for (type of shares(); track type.id) {
+                    <app-pair-chart
+                      [title]="type.name"
+                      [rows]="type.rows"
+                      [current]="snapshot.generation"
+                      [percent]="true"
+                      (pick)="showGeneration($event)"
+                    />
+                  }
+                </div>
+                <div class="max-h-72 overflow-auto border border-line">
+                  <table class="data-table">
+                    <caption class="sr-only">
+                      Proporția fiecărui tip pe generații, la simulator și la rețea
+                    </caption>
+                    <thead class="sticky top-0 bg-surface">
+                      <tr>
+                        <th scope="col">Generația</th>
+                        @for (type of shares(); track type.id) {
+                          <th scope="col">{{ type.name }}: simulator / rețea</th>
+                        }
+                      </tr>
+                    </thead>
+                    <tbody>
+                      @for (row of shareTable(); track row.generation) {
+                        <tr
+                          class="cursor-pointer"
+                          [class.bg-muted]="row.generation === snapshot.generation"
+                          (click)="showGeneration(row.generation)"
+                        >
+                          <td class="tabular-nums">{{ row.generation }}</td>
+                          @for (cell of row.cells; track $index) {
+                            <td class="tabular-nums">{{ cell.simulator }} / {{ cell.network }}</td>
+                          }
+                        </tr>
+                      }
+                    </tbody>
+                  </table>
+                </div>
+              }
+            </section>
           }
-        } @else {
-          <p class="mt-2 text-neutral-600 dark:text-neutral-400">Alege o celulă din grilă.</p>
         }
-        <p class="mt-4 text-neutral-600 dark:text-neutral-400">
-          Grilă: {{ snapshot.world.cells.length }} × {{ snapshot.world.cells[0].length }}
-        </p>
-        <p class="mt-1 text-neutral-600 dark:text-neutral-400">
-          Agenți: {{ snapshot.world.agents.length }}
-        </p>
-      </aside>
-    </div>
+      } @else {
+        <div class="grid items-start gap-x-12 gap-y-8 lg:grid-cols-[minmax(0,1fr)_18rem]">
+          <div class="flex min-w-0 flex-col gap-5">
+            @if (propertyNames().length > 0) {
+              <div>
+                <label class="flex flex-wrap items-center gap-2 text-sm text-ink-2"
+                  >Culoare
+                  <select
+                    class="form-input"
+                    [formControl]="colorProperty"
+                    aria-label="Proprietate afișată"
+                  >
+                    <option value="">Tipul celulei</option>
+                    @for (name of propertyNames(); track name) {
+                      <option [value]="name">{{ name }}</option>
+                    }
+                  </select>
+                </label>
+                @if (colorProperty.value) {
+                  <p class="hint mt-1.5">
+                    Deschis = minimul declarat, închis = maximul declarat. Celulele fără această
+                    proprietate păstrează culoarea tipului.
+                  </p>
+                }
+              </div>
+            }
+            <div class="max-h-[34rem] max-w-full self-center overflow-auto">
+              <div
+                class="grid max-w-full gap-px border border-line bg-line"
+                [style.width.px]="gridWidth()"
+                [style.grid-template-columns]="
+                  'repeat(' + snapshot.world.cells[0].length + ', minmax(0, 1fr))'
+                "
+                role="group"
+                aria-label="Grila simulării"
+              >
+                @for (row of snapshot.world.cells; track $index; let rowIndex = $index) {
+                  @for (cell of row; track $index; let colIndex = $index) {
+                    <button
+                      type="button"
+                      class="world-cell"
+                      [style.background-color]="cellColor(cell)"
+                      [attr.aria-label]="
+                        'Celula ' + rowIndex + ', ' + colIndex + ': ' + typeName(cell.type_id)
+                      "
+                      [attr.aria-pressed]="
+                        selectedCell()?.row === rowIndex && selectedCell()?.col === colIndex
+                      "
+                      (click)="selectedCell.set({ row: rowIndex, col: colIndex })"
+                    >
+                      @if (agentsByCell().has(rowIndex + ',' + colIndex)) {
+                        <span
+                          aria-hidden="true"
+                          class="absolute top-1/2 left-1/2 size-1/2 min-h-1.5 min-w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-accent ring-1 ring-surface"
+                        ></span>
+                      }
+                    </button>
+                  }
+                }
+              </div>
+            </div>
+            <ul aria-label="Tipuri de obiecte" class="flex flex-wrap justify-center gap-2 text-sm">
+              @for (type of saved.request.automaton.object_types; track type.id) {
+                <li class="tag">
+                  <span
+                    class="size-3 border border-line-strong"
+                    [style.background-color]="typeColor(type.id)"
+                    aria-hidden="true"
+                  ></span
+                  >{{ type.name }} <span class="text-ink-3">#{{ type.id }}</span>
+                </li>
+              }
+              @if (snapshot.world.agents.length > 0) {
+                <li class="tag">
+                  <span class="size-2.5 rounded-full bg-accent" aria-hidden="true"></span>Agent
+                </li>
+              }
+            </ul>
+          </div>
+          @if (inspectedState(); as state) {
+            <aside aria-label="Inspector celulă" class="text-sm">
+              <h3 class="section-title">
+                Celula ({{ selectedCell()!.row }}, {{ selectedCell()!.col }})
+              </h3>
+              <p class="mt-1 text-ink-2">{{ state.type_id }} — {{ typeName(state.type_id) }}</p>
+              <dl class="mt-3 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5">
+                @for (property of state.properties | keyvalue; track property.key) {
+                  <dt class="break-all text-ink-2">{{ property.key }}</dt>
+                  <dd class="break-all tabular-nums">{{ property.value }}</dd>
+                } @empty {
+                  <dt class="col-span-2 text-ink-2">Fără proprietăți numerice.</dt>
+                }
+              </dl>
+              @for (agent of inspectedAgents(); track agent.id) {
+                <div class="mt-4">
+                  <h4 class="font-semibold">
+                    Agent #{{ agent.id }} · {{ typeName(agent.state.type_id) }}
+                  </h4>
+                  <pre class="json-output">{{ agent.state.properties | json }}</pre>
+                </div>
+              }
+              <p class="mt-4 text-ink-2">Agenți: {{ snapshot.world.agents.length }}</p>
+            </aside>
+          } @else {
+            <p class="hint lg:pt-1">Click pe o celulă ca să-i vezi starea.</p>
+          }
+        </div>
+      }
+      @if (spaceTimeDiagrams().length > 0) {
+        <section class="border-t border-line-soft pt-5" aria-labelledby="space-time-title">
+          <h3 id="space-time-title" class="font-semibold">Diagramă spațiu-timp</h3>
+          <p class="hint mb-2">Un rând pe generație, de sus în jos. Click pe rând deschide generația.</p>
+          <div [class]="spaceTimeDiagrams().length > 1 ? 'grid gap-4 md:grid-cols-2' : 'grid'">
+            @for (diagram of spaceTimeDiagrams(); track diagram.title) {
+              <figure class="flex min-w-0 flex-col gap-1.5">
+                @if (diagram.title) {
+                  <figcaption class="text-sm font-semibold">{{ diagram.title }}</figcaption>
+                }
+                <svg
+                  class="block h-auto w-full border border-line"
+                  [attr.viewBox]="'0 0 ' + diagram.width + ' ' + diagram.height"
+                  shape-rendering="crispEdges"
+                  role="img"
+                  [attr.aria-label]="(diagram.title || 'Generațiile salvate') + ', o generație pe rând'"
+                >
+                  <rect [attr.width]="diagram.width" [attr.height]="diagram.height" fill="var(--world-empty)" />
+                  @for (cell of diagram.cells; track $index) {
+                    <rect [attr.x]="cell.col" [attr.y]="cell.row" width="1" height="1" [attr.fill]="cell.color" />
+                  }
+                  @for (cell of diagram.wrong; track $index) {
+                    <rect
+                      [attr.x]="cell.col + 0.1"
+                      [attr.y]="cell.row + 0.1"
+                      width="0.8"
+                      height="0.8"
+                      fill="none"
+                      stroke="var(--error-cell)"
+                      stroke-width="0.2"
+                    />
+                  }
+                  @for (generation of diagram.generations; track generation; let row = $index) {
+                    <rect
+                      [attr.y]="row"
+                      [attr.width]="diagram.width"
+                      height="1"
+                      class="cursor-pointer"
+                      [attr.fill]="generation === snapshot.generation ? 'var(--series-1)' : 'transparent'"
+                      [attr.fill-opacity]="generation === snapshot.generation ? 0.35 : 0"
+                      (click)="showGeneration(generation)"
+                    >
+                      <title>Generația {{ generation }}</title>
+                    </rect>
+                  }
+                </svg>
+              </figure>
+            }
+          </div>
+        </section>
+      }
+    } @else {
+      <p class="status-message mt-0">Simularea nu conține generații salvate.</p>
+    }
+  </section>
 
+  @if (generation(); as snapshot) {
     @if (snapshot.world.agents.length > 0) {
-      <section class="mt-7" aria-label="Agenții din generația curentă">
-        <h3 class="mb-2 text-base font-semibold">Agenți</h3>
+      <section class="section mt-10" aria-label="Agenții din generația curentă">
+        <h3 class="section-title pb-2">Agenți</h3>
         <div class="relative overflow-x-auto">
           <table class="data-table min-w-[480px]">
             <thead>
@@ -371,165 +677,40 @@
         </div>
       </section>
     }
-  } @else {
-    <p class="status-message">Simularea nu conține generații salvate.</p>
   }
 
-  <section
-    class="mt-8 border-t border-neutral-300 pt-5 dark:border-neutral-700"
-    aria-label="Analiza simulării"
+  <dialog
+    #questionsDialog
+    aria-labelledby="questions-title"
+    class="mx-auto mt-[5vh] max-h-[90vh] w-[min(68rem,calc(100vw-2rem))] overflow-hidden border border-line bg-surface p-0 text-ink backdrop:bg-black/50"
+    (click)="$event.target === questionsDialog && questionsDialog.close()"
   >
-    <h2 class="text-base font-semibold">Întrebări despre simulare</h2>
-    <p class="mt-2 text-sm text-neutral-600 dark:text-neutral-400">
-      Analiza reface evoluția de la starea inițială și seed, fără să schimbe rularea salvată. N este
-      o generație absolută. Verificarea se oprește la N (maximum 1000 per analiză).
-    </p>
-    <form class="mt-4 space-y-3" [formGroup]="analysisForm" (ngSubmit)="analyze()">
-      <fieldset [disabled]="analyzing() || confirmingDelete() || deleting()" class="space-y-3">
-        <legend class="sr-only">Parametrii analizei</legend>
-        <div class="flex flex-wrap gap-4">
-          <label class="text-sm"
-            >Generația N
-            <input
-              class="form-input ml-2 w-24"
-              aria-label="Generația pentru analiză"
-              type="number"
-              min="0"
-              max="1000"
-              step="1"
-              formControlName="generation"
-          /></label>
-          <label class="text-sm"
-            >Numără tipul
-            <select class="form-input ml-2" formControlName="type_id" aria-label="Tipul numărat">
-              @for (type of saved.request.automaton.object_types; track type.id) {
-                <option [ngValue]="type.id">{{ type.id }} — {{ type.name }}</option>
-              }
-            </select>
-          </label>
-        </div>
-        <label class="block text-sm"
-          >Tipar de căutat (opțional, ID-uri de celule)
-          <input
-            class="form-input mt-2 w-full max-w-md"
-            formControlName="pattern"
-            placeholder="0 1 / 1 0"
-            aria-describedby="pattern-help"
-          />
-        </label>
-        <p id="pattern-help" class="text-xs text-neutral-500">
-          Separă rândurile cu /. Caută un dreptunghi în interiorul grilei, în generațiile 0…N.
-          Proprietățile și agenții nu intră în tipar.
-        </p>
-        <label class="flex items-center gap-2 text-sm"
-          ><input type="checkbox" formControlName="use_current_world" />Caută configurația completă
-          afișată acum, în loc de tipar</label
-        >
-        <p class="text-xs text-neutral-500">
-          Configurația completă include grila, valorile numerice și agenții cu poziții și ID-uri.
-          Compararea este exactă, fără toleranță numerică.
-        </p>
-        <label class="flex items-center gap-2 text-sm"
-          ><input type="checkbox" formControlName="compare_prediction" />Compară și cu NN-ul L11
-          (GoL sau difuzie originală, N ≤ 50)</label
-        >
-        <button class="button" type="submit">
-          {{ analyzing() ? 'Se analizează…' : 'Analizează' }}
-        </button>
-      </fieldset>
-    </form>
-    @if (analysisError()) {
-      <p class="status-message status-error" role="alert">{{ analysisError() }}</p>
+    @if (questionsOpened()) {
+      <app-simulation-questions
+        [simulation]="saved"
+        [network]="comparison() === 'cells' ? network() : null"
+        (closed)="questionsDialog.close()"
+      />
     }
-    @if (analysis(); as result) {
-      <div class="mt-4 space-y-2 text-sm" aria-live="polite">
-        <p>
-          La generația {{ result.generation }}: {{ result.cell_count }} celule și
-          {{ result.agent_count }} agenți de tip „{{ typeName(result.type_id) }}”.
-        </p>
-        <button
-          class="button"
-          type="button"
-          [disabled]="bulkTarget() !== null || confirmingDelete() || deleting()"
-          (click)="showAnalysis()"
-        >
-          Vezi starea la N
-        </button>
-        @if (result.stable_from !== null) {
-          <p>Stabilizare dovedită de la generația {{ result.stable_from }}.</p>
-        } @else {
-          <p>Stabilizarea nu a fost dovedită în intervalul 0…{{ result.generation }}.</p>
-        }
-        @if (result.repetition; as repeat) {
-          <p>
-            {{
-              repeat.proven_cycle ? 'Ciclu dovedit' : 'Repetare observată, fără dovadă de ciclu'
-            }}: generațiile {{ repeat.first_generation }} și {{ repeat.repeated_generation }},
-            perioadă {{ repeat.period }}.
-          </p>
-        } @else {
-          <p>Nu a fost observată o stare repetată în căutarea efectuată.</p>
-        }
-        @if (!result.deterministic) {
-          <p class="text-neutral-500">
-            Există probabilități, alegeri aleatorii sau nașteri de agenți. O repetare a grilei nu
-            dovedește evoluția viitoare.
-          </p>
-        }
-        @if (!result.repetition_search_complete) {
-          <p class="text-neutral-500">
-            Stările păstrate pentru căutarea repetițiilor au atins 8 MiB; căutarea lor este
-            incompletă.
-          </p>
-        }
-        @if (result.pattern; as pattern) {
-          @if (pattern.found_at !== null) {
-            <p>
-              {{ pattern.full_configuration ? 'Configurație găsită' : 'Tipar găsit' }} prima dată la
-              generația {{ pattern.found_at }}
-              @if (pattern.position; as position) {
-                , poziția ({{ position.row }}, {{ position.col }})
-              }
-              .
-            </p>
-          } @else if (pattern.absence_proven) {
-            <p>
-              {{
-                pattern.full_configuration ? 'Configurația nu va apărea' : 'Tiparul nu va apărea'
-              }}: evoluția deterministă a intrat într-un ciclu fără configurația căutată.
-            </p>
-          } @else {
-            <p>
-              {{
-                pattern.full_configuration ? 'Configurația nu a apărut' : 'Tiparul nu a apărut'
-              }}
-              în generațiile 0…{{ result.generation }}. Nu rezultă că nu va apărea ulterior.
-            </p>
-          }
-        }
-        @if (result.prediction; as prediction) {
-          <p>
-            {{ prediction.model }}: {{ prediction.mismatched_cells }} tipuri de celule diferite față
-            de simularea exactă.
-            @if (prediction.mean_absolute_error !== null) {
-              Eroare medie absolută a proprietății: {{ prediction.mean_absolute_error }}.
-            }
-            Predicția NN este aproximativă și nu dovedește stabilizarea sau ciclurile.
-          </p>
-        }
-        @if (result.prediction_error) {
-          <p class="text-neutral-500">
-            {{ result.prediction_error }} Rezultatele exacte de mai sus rămân valabile.
-          </p>
-        }
-      </div>
-    }
-  </section>
+  </dialog>
 
-  <details class="mt-6">
-    <summary class="text-sm text-neutral-600 dark:text-neutral-400">
-      Configurația originală și parametrii rulării
-    </summary>
-    <pre class="json-output">{{ saved.request | json }}</pre>
-  </details>
+  <dialog
+    #configDialog
+    aria-labelledby="config-title"
+    class="m-auto max-h-[85vh] w-[min(52rem,calc(100vw-2rem))] overflow-hidden border border-line bg-surface p-0 text-ink backdrop:bg-black/50"
+    (click)="$event.target === configDialog && configDialog.close()"
+  >
+    <div class="flex max-h-[calc(85vh-2px)] flex-col">
+      <div class="flex items-start justify-between gap-4 border-b border-line px-5 py-4">
+        <div>
+          <h2 id="config-title" class="text-lg font-semibold">Configurația originală</h2>
+          <p class="hint mt-0.5">
+            Automatul, lumea inițială și parametrii rulării, așa cum au fost salvate.
+          </p>
+        </div>
+        <button type="button" class="button" (click)="configDialog.close()">Închide</button>
+      </div>
+      <pre class="json-output mt-0 overflow-auto px-5 py-4">{{ saved.request | json }}</pre>
+    </div>
+  </dialog>
 }

@@ -23,10 +23,9 @@ export const routes: Routes = [
       ),
   },
   {
-    path: 'experiments',
-    title: 'Experimente NN — morphix',
-    loadComponent: () =>
-      import('./experiments/experiments-page').then((m) => m.ExperimentsPage),
+    path: 'networks',
+    title: 'Rețele neuronale — morphix',
+    loadComponent: () => import('./networks/networks-page').then((m) => m.NetworksPage),
   },
   { path: '**', redirectTo: 'simulations' },
 ];

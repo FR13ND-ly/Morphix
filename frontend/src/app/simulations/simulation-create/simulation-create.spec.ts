@@ -41,6 +41,7 @@ describe('SimulationCreate', () => {
   });
 
   afterEach(() => {
+    http.match('/api/networks/match');
     http.verify();
     vi.restoreAllMocks();
   });
@@ -113,8 +114,9 @@ describe('SimulationCreate', () => {
   it('fills a ready description and interprets it with one click', () => {
     fixture.detectChanges();
     const buttons = [...fixture.nativeElement.querySelectorAll('section button')] as HTMLButtonElement[];
-    const rule30 = buttons.find((button) => button.textContent?.trim() === 'Rule 30')!;
+    const rule30 = buttons.find((button) => button.textContent?.trim().startsWith('Rule 30'))!;
     expect(buttons.length).toBe(component.descriptionExamples.length);
+    expect(rule30.textContent).toContain('Universală elementară · 00011110');
     rule30.click();
     const call = http.expectOne('/api/automata/interpret');
     expect(call.request.body.description).toContain('Vecinătate: (0,-1),(0,1)');
@@ -123,13 +125,87 @@ describe('SimulationCreate', () => {
     expect(component.readyInterpretation()).not.toBeNull();
   });
 
+  it('lets the user pick a fitting network, or train a new one', () => {
+    component.description.setValue('Tipuri: gol, viu');
+    component.interpret();
+    http.expectOne('/api/automata/interpret').flush(readyResponse());
+    fixture.detectChanges();
+    const line = () =>
+      [...fixture.nativeElement.querySelectorAll('dt')]
+        .find((term: HTMLElement) => term.textContent === 'Rețea neuronală')!
+        .nextElementSibling!.textContent!.trim();
+    expect(line()).toBe('se caută în catalog…');
+    http.expectOne('/api/networks/match').flush({
+      network: { id: 'life-like', name: 'Universală B/S', fits: true, reason: null },
+      rule: 'B3/S23',
+      rule_bits: '000100000 001100000',
+      reason: null,
+      trainable: true,
+      table: null,
+      networks: [
+        { id: 'life-like', name: 'Universală B/S', fits: true, reason: null },
+        { id: 'game-of-life', name: 'Doar Game of Life', fits: true, reason: null },
+        { id: 'cyclic', name: 'Automat ciclic', fits: false, reason: 'altă regulă' },
+      ],
+    });
+    fixture.detectChanges();
+    const select: HTMLSelectElement = fixture.nativeElement.querySelector(
+      'select[aria-label="Rețeaua neuronală comparată cu simulatorul"]',
+    );
+    expect([...select.options].map((option) => [option.textContent!.trim(), option.disabled])).toEqual([
+      ['Universală B/S · B3/S23', false],
+      ['Doar Game of Life', false],
+      ['Automat ciclic — altă regulă', true],
+    ]);
+    expect(component.selectedNetwork()).toBe('life-like');
+    select.value = 'game-of-life';
+    select.dispatchEvent(new Event('change'));
+    expect(component.selectedNetwork()).toBe('game-of-life');
+    expect(fixture.nativeElement.querySelector('app-network-training')).toBeNull();
+
+    const train = [...fixture.nativeElement.querySelectorAll('button')].find(
+      (button: HTMLButtonElement) => button.textContent!.trim() === 'Antrenează o rețea nouă',
+    ) as HTMLButtonElement;
+    train.click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Va apărea în listă');
+    expect(fixture.nativeElement.querySelector('app-network-training')).not.toBeNull();
+
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    component.run();
+    flushPreparation();
+    http.expectOne('/api/simulations/run').flush({ id: 9, seed: 42, history: [] });
+    expect(navigate).toHaveBeenCalledWith(['/simulations', 9], {
+      queryParams: { model: 'game-of-life' },
+    });
+
+    component.description.setValue('Tipuri: s0, s1, s2');
+    component.interpret();
+    http.expectOne('/api/automata/interpret').flush(readyResponse());
+    fixture.detectChanges();
+    http.expectOne('/api/networks/match').flush({
+      network: null,
+      rule: null,
+      rule_bits: null,
+      reason: 'Nicio rețea din catalog nu se potrivește acestei reguli.',
+      trainable: true,
+      table: '2 tipuri · 8 vecini · 512 vecinătăți',
+      networks: [],
+    });
+    fixture.detectChanges();
+    expect(line()).toContain('Nicio rețea din catalog nu se potrivește');
+    expect(fixture.nativeElement.textContent).toContain('Tabelul ei: 2 tipuri · 8 vecini · 512 vecinătăți.');
+    expect(fixture.nativeElement.querySelector('app-network-training').textContent).toContain(
+      'Antrenează rețeaua',
+    );
+  });
+
   it('loads an example and shows its name and run parameters', () => {
     loadExample();
     fixture.detectChanges();
     expect(component.configuration()).toEqual(request);
-    expect(fixture.nativeElement.querySelector('h2').textContent).toBe('Game of Life');
+    expect(fixture.nativeElement.querySelector('#configuration-name').textContent).toBe('Game of Life');
     expect(fixture.nativeElement.querySelector('#generations')).toBeNull();
-    expect(fixture.nativeElement.textContent).toContain('pregătite în avans');
     expect(component.parameters.controls.randomize.value).toBe(true);
     expect(component.source()).toBe('Game of Life');
   });

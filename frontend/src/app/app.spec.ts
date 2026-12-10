@@ -14,7 +14,7 @@ describe('App', () => {
     }).compileComponents();
   });
 
-  it('opens the list, creates from examples, and returns through the morphix logo', async () => {
+  it('opens the list, creates from a description, and returns through the morphix logo', async () => {
     const fixture = TestBed.createComponent(App);
     const router = TestBed.inject(Router);
     const http = TestBed.inject(HttpTestingController);
@@ -32,14 +32,14 @@ describe('App', () => {
     expect(sections.map((link) => link.getAttribute('href'))).toEqual([
       '/simulations',
       '/simulations/new',
-      '/experiments',
+      '/networks',
     ]);
     expect(sections[0].classList).toContain('nav-link-active');
 
     fixture.nativeElement.querySelector('main a[href="/simulations/new"]').click();
     await fixture.whenStable();
     expect(router.url).toBe('/simulations/new');
-    expect(fixture.nativeElement.querySelector('select#example')).toBeTruthy();
+    expect(fixture.nativeElement.querySelector('select#example')).toBeNull();
     expect(fixture.nativeElement.querySelector('input[type="file"]')).toBeNull();
     expect(fixture.nativeElement.querySelector('textarea#description')).not.toBeNull();
 

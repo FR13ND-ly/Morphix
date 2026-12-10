@@ -1,0 +1,234 @@
+@let data = chart();
+<section
+  class="flex flex-col gap-2.5 border-t border-line-soft pt-5"
+  aria-labelledby="network-chart-title"
+>
+  <div class="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
+    <div class="flex flex-wrap items-center gap-x-5 gap-y-1.5">
+      <h3 id="network-chart-title" class="font-semibold">{{ title() }}</h3>
+      <span class="inline-flex items-center gap-2 text-sm text-ink-2">
+        <svg aria-hidden="true" width="24" height="10" viewBox="0 0 24 10">
+          <line
+            x1="0"
+            y1="5"
+            x2="24"
+            y2="5"
+            stroke="var(--series-1)"
+            stroke-width="2.5"
+            stroke-linecap="round"
+          />
+        </svg>
+        Simulatorul
+      </span>
+      <span class="inline-flex items-center gap-2 text-sm text-ink-2">
+        <svg aria-hidden="true" width="24" height="10" viewBox="0 0 24 10">
+          <line
+            x1="0"
+            y1="5"
+            x2="24"
+            y2="5"
+            stroke="var(--series-2)"
+            stroke-width="2"
+            stroke-dasharray="6 5"
+          />
+        </svg>
+        Rețeaua, din generația 0
+      </span>
+      <span class="inline-flex items-center gap-2 text-sm text-ink-2">
+        <svg aria-hidden="true" width="24" height="10" viewBox="0 0 24 10">
+          <line
+            x1="0"
+            y1="5"
+            x2="24"
+            y2="5"
+            stroke="var(--error-cell)"
+            stroke-width="2"
+            stroke-linecap="round"
+          />
+        </svg>
+        Celule diferite
+      </span>
+    </div>
+    <p class="text-sm text-ink-2 tabular-nums">{{ data.summary }}</p>
+  </div>
+
+  <div class="relative overflow-x-clip">
+    <svg
+      class="block h-auto w-full overflow-visible"
+      [attr.viewBox]="'0 0 ' + box.WIDTH + ' ' + box.HEIGHT"
+      role="img"
+      aria-label="Celule vii pe generații, la simulator și la rețea, și celulele în care diferă"
+    >
+      <g class="fill-ink-3 text-[12px]" text-anchor="end">
+        @for (tick of data.yTicks; track tick.value) {
+          <text [attr.x]="box.LEFT - 10" [attr.y]="tick.y + 4">{{ tick.value }}</text>
+        }
+        @for (tick of data.diffTicks; track tick.value) {
+          <text [attr.x]="box.LEFT - 10" [attr.y]="tick.y + 4">{{ tick.value }}</text>
+        }
+      </g>
+      @for (tick of data.yTicks; track tick.value) {
+        @if (tick.value > 0) {
+          <line
+            [attr.x1]="box.LEFT"
+            [attr.x2]="box.RIGHT"
+            [attr.y1]="tick.y"
+            [attr.y2]="tick.y"
+            stroke="var(--chart-grid)"
+          />
+        }
+      }
+      <line
+        [attr.x1]="box.LEFT"
+        [attr.x2]="box.RIGHT"
+        [attr.y1]="box.DIFF_TOP"
+        [attr.y2]="box.DIFF_TOP"
+        stroke="var(--chart-grid)"
+      />
+      <line
+        [attr.x1]="box.LEFT"
+        [attr.x2]="box.RIGHT"
+        [attr.y1]="box.ZERO"
+        [attr.y2]="box.ZERO"
+        stroke="var(--chart-axis)"
+      />
+      <line
+        [attr.x1]="box.LEFT"
+        [attr.x2]="box.RIGHT"
+        [attr.y1]="box.DIFF_ZERO"
+        [attr.y2]="box.DIFF_ZERO"
+        stroke="var(--chart-axis)"
+      />
+      <text [attr.x]="box.LEFT + 6" [attr.y]="box.DIFF_TOP - 6" class="fill-ink-3 text-[12px]">
+        celule diferite
+      </text>
+
+      @if (tooltip(); as tip) {
+        <line
+          [attr.x1]="tip.x"
+          [attr.x2]="tip.x"
+          [attr.y1]="box.TOP"
+          [attr.y2]="box.DIFF_ZERO"
+          stroke="var(--color-ink)"
+          stroke-opacity="0.45"
+          stroke-dasharray="3 3"
+        />
+      }
+      @if (marker(); as mark) {
+        <line
+          [attr.x1]="mark.x"
+          [attr.x2]="mark.x"
+          [attr.y1]="box.TOP"
+          [attr.y2]="box.DIFF_ZERO"
+          stroke="var(--color-ink)"
+          stroke-opacity="0.3"
+        />
+      }
+      <path
+        [attr.d]="data.simulatorPath"
+        fill="none"
+        stroke="var(--series-1)"
+        stroke-width="2.5"
+        stroke-linejoin="round"
+        stroke-linecap="round"
+      />
+      <path
+        [attr.d]="data.networkPath"
+        fill="none"
+        stroke="var(--series-2)"
+        stroke-width="2"
+        stroke-dasharray="6 5"
+      />
+      <path
+        [attr.d]="data.differingPath"
+        fill="none"
+        stroke="var(--error-cell)"
+        stroke-width="2"
+        stroke-linejoin="round"
+        stroke-linecap="round"
+      />
+      @if (marker(); as mark) {
+        <circle
+          [attr.cx]="mark.x"
+          [attr.cy]="mark.y"
+          r="4.5"
+          fill="var(--series-1)"
+          stroke="var(--chart-surface)"
+          stroke-width="2"
+        />
+        <circle
+          [attr.cx]="mark.x"
+          [attr.cy]="mark.yDiff"
+          r="4.5"
+          fill="var(--error-cell)"
+          stroke="var(--chart-surface)"
+          stroke-width="2"
+        />
+      }
+
+      <g class="fill-ink-3 text-[12px]" text-anchor="middle">
+        @for (tick of data.xTicks; track tick.value) {
+          <text [attr.x]="tick.x" [attr.y]="box.HEIGHT - 8">{{ tick.value }}</text>
+        }
+      </g>
+    </svg>
+
+    <!-- Mouse-only hover columns; keyboard users have the table below and the generation picker. -->
+    <div
+      class="absolute top-0 flex"
+      [style.left]="overlay().left"
+      [style.width]="overlay().width"
+      [style.height]="overlay().height"
+      (mouseleave)="hovered.set(null)"
+    >
+      @for (row of data.rows; track row.generation; let index = $index) {
+        <button
+          type="button"
+          tabindex="-1"
+          aria-hidden="true"
+          class="min-w-0 flex-1 cursor-pointer bg-transparent p-0"
+          (mouseenter)="hovered.set(index)"
+          (click)="pick.emit(row.generation)"
+        ></button>
+      }
+    </div>
+
+    @if (tooltip(); as tip) {
+      <div
+        class="pointer-events-none absolute top-0 border border-line bg-surface px-2.5 py-1.5 text-[13px] leading-normal whitespace-nowrap tabular-nums shadow-sm"
+        [style.left]="tip.left"
+        [style.transform]="tip.shift"
+      >
+        <strong>Generația {{ tip.row.generation }}</strong
+        ><br />
+        Simulatorul {{ tip.row.simulator }} · Rețeaua {{ tip.row.network }} · diferite
+        {{ tip.row.differing }}
+      </div>
+    }
+    <p class="-mt-1 text-right text-xs text-ink-3">generația</p>
+  </div>
+
+  <table class="sr-only">
+    <caption>
+      Celule vii și celule diferite pe generații
+    </caption>
+    <thead>
+      <tr>
+        <th scope="col">Generația</th>
+        <th scope="col">Simulatorul</th>
+        <th scope="col">Rețeaua</th>
+        <th scope="col">Diferite</th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (row of data.rows; track row.generation) {
+        <tr>
+          <td>{{ row.generation }}</td>
+          <td>{{ row.simulator }}</td>
+          <td>{{ row.network }}</td>
+          <td>{{ row.differing }}</td>
+        </tr>
+      }
+    </tbody>
+  </table>
+</section>

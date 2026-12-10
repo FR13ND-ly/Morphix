@@ -6,6 +6,7 @@ import {
   AnalysisResponse,
   InterpretationRequest,
   InterpretationResponse,
+  NetworkRollout,
   SimulationGeneration,
   SimulationListQuery,
   SimulationListResponse,
@@ -113,6 +114,11 @@ export class SimulationsApi {
         return result;
       }),
     );
+  }
+
+  network(id: number, from = 0, model: string | null = null) {
+    const params: Record<string, string | number> = model ? { from, model } : { from };
+    return this.http.get<NetworkRollout>(`${this.url}/${id}/network`, { params });
   }
 
   prepare(request: SimulationPreparationRequest) {

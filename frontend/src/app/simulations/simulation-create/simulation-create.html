@@ -1,459 +1,585 @@
-<h1 class="mb-6 text-[22px] font-semibold">Simulare nouă</h1>
+<h1 class="page-title mb-6">Simulare nouă</h1>
 
-<div class="max-w-xl">
-  <p>Descrie lumea, tipurile de obiecte, regulile și cum vrei să înceapă simularea.</p>
-  <p id="description-help" class="mt-2 text-sm text-neutral-600 dark:text-neutral-400">
-    Parser local în română sau engleză. Folosește propozițiile din ghid; formulările necunoscute cer
-    clarificări. Nu este necesar un serviciu AI extern.
-  </p>
-  <section class="mt-5" aria-labelledby="quick-examples-title">
-    <p id="quick-examples-title" class="mb-2 text-sm text-neutral-600 dark:text-neutral-400">
-      Descrieri gata de folosit
+<div class="grid items-start gap-x-12 gap-y-10 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
+  <div class="section flex min-w-0 flex-col gap-5">
+    <h2 class="section-title"><span class="step-number" aria-hidden="true">1</span>Descrie lumea</h2>
+    <p id="description-help" class="hint -mt-2">
+      Parser local în română sau engleză, fără servicii AI externe.
     </p>
-    <div class="flex flex-wrap gap-2">
-      @for (item of descriptionExamples; track item.id) {
-        <button
-          type="button"
-          class="button min-h-8 px-2.5 py-1 text-[13px]"
-          [disabled]="busy() !== null"
-          (click)="useDescription(item)"
+    <section aria-labelledby="quick-examples-title">
+      <p id="quick-examples-title" class="mb-2.5 text-sm text-ink-2">Descrieri gata de folosit</p>
+      <div class="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        @for (item of descriptionExamples; track item.id) {
+          <button
+            type="button"
+            class="flex min-h-12 flex-col items-start justify-center rounded border px-3 py-1.5 text-left"
+            [class]="
+              description.value === item.text
+                ? 'border-ink bg-ink text-surface'
+                : 'border-line-strong bg-surface text-ink hover:bg-muted'
+            "
+            [attr.aria-pressed]="description.value === item.text"
+            [disabled]="busy() !== null"
+            (click)="useDescription(item)"
+          >
+            <span class="text-sm font-medium">{{ item.name }}</span>
+            <span
+              class="text-xs"
+              [class]="description.value === item.text ? 'text-surface/75' : 'text-ink-3'"
+              ><span class="sr-only">Rețea: </span>{{ item.network }}</span
+            >
+          </button>
+        }
+      </div>
+    </section>
+    <form [formGroup]="descriptionForm" (ngSubmit)="interpret()">
+      <fieldset [disabled]="busy() !== null">
+        <legend class="sr-only">Descrierea simulării</legend>
+        <label for="description" class="field-label mb-2 block">Descriere</label>
+        <textarea
+          id="description"
+          class="form-input min-h-56 w-full resize-y font-mono text-[13px] leading-relaxed"
+          rows="10"
+          formControlName="description"
+          spellcheck="false"
+          aria-describedby="description-help"
+          [attr.aria-invalid]="description.touched && !description.value.trim()"
+          placeholder="Tipuri: gol, viu; Inițializare: gol 70%, viu 30%; Regula: dacă este gol și are exact 3 vecini viu, devine viu"
+        ></textarea>
+        <button type="submit" class="button button-primary mt-3">Interpretează descrierea</button>
+      </fieldset>
+    </form>
+
+    @if (busy() === 'interpreting') {
+      <p class="status-message mt-0" role="status">Se interpretează descrierea…</p>
+    } @else if (busy() === 'loading') {
+      <p class="status-message mt-0" role="status">Se încarcă configurația…</p>
+    }
+    @if (error() && !automaton()) {
+      <p class="status-message status-error mt-0" role="alert">{{ error() }}</p>
+    }
+
+    @if (interpretation(); as result) {
+      @if (result.status === 'needs_clarification') {
+        <div
+          class="notice notice-warning"
+          aria-label="Clarificări"
+          role="status"
         >
-          {{ item.name }}
-        </button>
+          <h3 class="font-semibold">Mai sunt necesare câteva detalii</h3>
+          <ul class="mt-2 list-disc space-y-1 pl-5">
+            @for (question of result.questions; track $index) {
+              <li>{{ question }}</li>
+            }
+          </ul>
+          <p class="mt-3 text-sm">Completează descrierea de mai sus și interpreteaz-o din nou.</p>
+        </div>
+      } @else if (result.status === 'unsupported') {
+        <div
+          class="notice notice-warning"
+          aria-label="Descriere nesuportată"
+          role="status"
+        >
+          <h3 class="font-semibold">Descrierea nu poate fi folosită încă</h3>
+          <p class="mt-2">{{ result.message }}</p>
+          <p class="mt-3 text-sm">Poți ajusta descrierea și încerca din nou.</p>
+        </div>
       }
-    </div>
-  </section>
-  <form [formGroup]="descriptionForm" (ngSubmit)="interpret()" class="mt-5">
-    <fieldset [disabled]="busy() !== null">
-      <legend class="sr-only">Descrierea simulării</legend>
-      <label for="description" class="mb-2 block">Descriere</label>
-      <textarea
-        id="description"
-        class="form-input min-h-36 w-full resize-y font-mono text-[13px]"
-        rows="8"
-        formControlName="description"
-        aria-describedby="description-help"
-        [attr.aria-invalid]="description.touched && !description.value.trim()"
-        placeholder="Tipuri: gol, viu; Inițializare: gol 70%, viu 30%; Regula: dacă este gol și are exact 3 vecini viu, devine viu"
-      ></textarea>
-      <button type="submit" class="button button-primary mt-3">Interpretează descrierea</button>
-    </fieldset>
-  </form>
+    }
 
-  <details class="mt-4 text-sm">
-    <summary>Ghid pentru descriere</summary>
-    <p class="mt-3">
-      Separă propozițiile cu ; sau cu rânduri noi. Numele de tipuri și proprietăți sunt un singur
-      cuvânt. Poți începe și cu „Game of Life”, „Difuzie”, „Incendiu de pădure” sau „Ecosistem cu
-      agenți”.
-    </p>
-    <pre class="json-output whitespace-pre-wrap">
-Tipuri: gol, viu;
-Vecinătate: Moore;
-Margini: fixe gol;
-Inițializare: gol 70%, viu 30%;
-Regula: dacă este gol și are exact 3 vecini viu, devine viu;
-Regula: dacă este viu și (vecini(viu) &lt; 2 sau vecini(viu) &gt; 3), devine gol</pre>
-    <p class="mt-3">Valori continue și formule:</p>
-    <pre class="json-output whitespace-pre-wrap">
-Tipuri: apa;
-Proprietate temperatura pentru apa: implicit 0, minim 0, maxim 100, real;
-Vecinătate: von Neumann;
-Valori inițiale: temperatura între 0 și 100;
-Regula: dacă mereu, temperatura = (temperatura + suma_vecini(temperatura)) / 5</pre>
-    <p class="mt-3">Agenți mobili și probabilități:</p>
-    <pre class="json-output whitespace-pre-wrap">
-Tipuri: teren;
-Tipuri de agenți: mers;
-Agenți: mers 10 pe teren;
-Regula agent: dacă este mers, se deplasează aleatoriu într-un vecin liber cu probabilitate 80%</pre>
-    <p class="mt-3">
-      Implicit: vecinătate Moore, margini circulare, ponderi egale, probabilitate 1. Pentru o
-      matrice explicită: „Stare inițială: gol viu / viu gol”. Formulele acceptă +, -, *, /, **,
-      vecini(tip), suma_vecini(proprietate), agenti_vecini(tip). Condițiile acceptă și/sau,
-      paranteze și comparații. Detaliile și variantele în engleză sunt în README.
-    </p>
-  </details>
+  </div>
 
-  @if (interpretation(); as result) {
-    @if (result.status === 'needs_clarification') {
-      <section
-        class="mt-5 border-t border-neutral-300 pt-4 dark:border-neutral-700"
-        aria-label="Clarificări"
-        role="status"
-      >
-        <h2 class="font-semibold">Mai sunt necesare câteva detalii</h2>
-        <ul class="mt-2 list-disc space-y-1 pl-5">
-          @for (question of result.questions; track $index) {
-            <li>{{ question }}</li>
+  <div class="flex min-w-0 flex-col gap-6">
+    @if (automaton(); as definition) {
+      <section class="section flex flex-col gap-5" aria-label="Configurația selectată">
+        <div class="flex flex-wrap items-baseline justify-between gap-3">
+          <h2 class="section-title"><span class="step-number" aria-hidden="true">2</span>Ce a înțeles parserul</h2>
+          <span class="inline-flex items-center gap-1.5 text-[13px] font-semibold text-accent">
+            <svg
+              aria-hidden="true"
+              class="size-3.5"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.6"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M5 12l5 5 9-10" />
+            </svg>
+            {{ readyInterpretation() ? 'Interpretată' : 'Încărcată din ' + source() }}
+          </span>
+        </div>
+
+        <div>
+          <h3 id="configuration-name" class="text-2xl font-semibold first-letter:uppercase">{{ definition.name }}</h3>
+        </div>
+
+        <ul class="flex flex-wrap gap-2" aria-label="Tipuri de celule">
+          @for (type of definition.object_types; track type.id; let index = $index) {
+            <li class="tag">
+              <span
+                class="size-3 border border-line-strong"
+                [style.background-color]="typeColor(index)"
+                aria-hidden="true"
+              ></span>
+              {{ type.name }} <span class="text-ink-3">#{{ type.id }}</span>
+            </li>
           }
         </ul>
-        <p class="mt-3 text-sm">Completează descrierea de mai sus și interpreteaz-o din nou.</p>
-      </section>
-    } @else if (result.status === 'unsupported') {
-      <section
-        class="mt-5 border-t border-neutral-300 pt-4 dark:border-neutral-700"
-        aria-label="Descriere nesuportată"
-        role="status"
-      >
-        <h2 class="font-semibold">Descrierea nu poate fi folosită încă</h2>
-        <p class="mt-2">{{ result.message }}</p>
-        <p class="mt-3 text-sm">Poți ajusta descrierea și încerca din nou.</p>
-      </section>
-    }
-  }
 
-  <details class="mt-6">
-    <summary>Exemple de test</summary>
-    <fieldset [disabled]="busy() !== null" class="mt-3 flex flex-wrap items-end gap-2.5">
-      <legend class="sr-only">Alegerea exemplului de test</legend>
-      <label for="example" class="flex w-full flex-col gap-2 sm:w-auto">
-        Exemplu de test
-        <select id="example" class="form-input sm:min-w-64" [formControl]="example">
-          @for (item of examples; track item.id) {
-            <option [value]="item.id">{{ item.name }}</option>
+        @if (facts(); as fact) {
+          <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-1.5 text-sm">
+            <div class="contents">
+              <dt class="text-ink-3">Vecinătate</dt>
+              <dd class="font-medium">{{ fact.neighborhood }}</dd>
+            </div>
+            <div class="contents">
+              <dt class="text-ink-3">Margini</dt>
+              <dd class="font-medium">{{ fact.borders }}</dd>
+            </div>
+            <div class="contents">
+              <dt class="text-ink-3">Lumea inițială</dt>
+              <dd class="font-medium">
+                @if (readyInterpretation(); as result) {
+                  {{ result.initialization.kind === 'random' ? 'aleatorie, după seed' : 'fixă, din descriere' }}
+                } @else {
+                  {{ parameters.controls.randomize.value ? 'aleatorie, după seed' : 'fixă, din JSON' }}
+                }
+              </dd>
+            </div>
+            <div class="contents">
+              <dt class="text-ink-3">Rețea neuronală</dt>
+              <dd aria-live="polite">
+                @switch (networkMatch()?.status) {
+                  @case ('loading') {
+                    <span class="text-ink-3">se caută în catalog…</span>
+                  }
+                  @case ('error') {
+                    <span class="text-ink-2">{{ $any(networkMatch()).message }}</span>
+                  }
+                  @case ('ready') {
+                    @let found = $any(networkMatch()).match;
+                    <div class="flex flex-col items-start gap-2">
+                      @if (fittingNetworks().length > 0) {
+                        <select
+                          class="form-input w-72 max-w-full"
+                          aria-label="Rețeaua neuronală comparată cu simulatorul"
+                          [disabled]="busy() !== null"
+                          (change)="chooseNetwork($event)"
+                        >
+                          <optgroup label="Se potrivesc regulii">
+                            @for (option of fittingNetworks(); track option.id) {
+                              <option [value]="option.id" [selected]="option.id === selectedNetwork()">
+                                {{ option.name }}{{ $first && found.rule ? ' · ' + found.rule : '' }}
+                              </option>
+                            }
+                          </optgroup>
+                          @if (otherNetworks().length > 0) {
+                            <optgroup label="Nu se potrivesc">
+                              @for (option of otherNetworks(); track option.id) {
+                                <option [value]="option.id" disabled>
+                                  {{ option.name }} — {{ option.reason }}
+                                </option>
+                              }
+                            </optgroup>
+                          }
+                        </select>
+                      } @else {
+                        <span class="text-ink-2">{{ found.reason }}</span>
+                      }
+                      <span class="flex flex-wrap gap-x-4 gap-y-1">
+                        @if (found.trainable && found.network && !trainingShown()) {
+                          <button
+                            type="button"
+                            class="text-accent hover:underline"
+                            (click)="trainingOpen.set(true)"
+                          >
+                            Antrenează o rețea nouă
+                          </button>
+                        }
+                        <a routerLink="/networks" class="text-accent hover:underline">Toate rețelele</a>
+                      </span>
+                    </div>
+                  }
+                }
+              </dd>
+            </div>
+          </dl>
+          @if (trainingShown()) {
+            <div class="border-l-2 border-accent pl-4">
+              @if (networkMatch(); as state) {
+                @if (state.status === 'ready') {
+                  <p class="mb-2.5 text-sm text-ink-2">
+                    Rețeaua învață regula din generațiile simulatorului, fără să vadă descrierea.
+                    @if (state.match.network) {
+                      Va apărea în listă lângă cele care se potrivesc deja.
+                    }
+                    @if (state.match.table) {
+                      Tabelul ei: {{ state.match.table }}.
+                    }
+                  </p>
+                }
+              }
+              <app-network-training [automaton]="definition" />
+            </div>
           }
-        </select>
-      </label>
-      <button type="button" class="button" (click)="loadExample()">Încarcă</button>
-    </fieldset>
-  </details>
+        }
 
-  @if (automaton(); as definition) {
-    <section
-      class="mt-7 border-t border-neutral-300 pt-5 dark:border-neutral-700"
-      aria-label="Configurația selectată"
-    >
-      <h2 class="text-base font-semibold">{{ definition.name }}</h2>
-      @if (readyInterpretation(); as result) {
-        <p id="interpretation-summary" class="mt-3 whitespace-pre-line">{{ result.summary }}</p>
-        <p class="mt-2 text-sm text-neutral-600 dark:text-neutral-400">
-          Tipuri:
-          @for (type of definition.object_types; track type.id) {
-            <span>{{ type.name }} (#{{ type.id }}){{ $last ? '.' : ', ' }}</span>
-          }
-        </p>
-        <details class="mt-4" open>
-          <summary>Reguli interpretate</summary>
-          <p class="mt-2 text-xs text-neutral-600 dark:text-neutral-400">
-            În fiecare pas se aplică prima regulă potrivită pentru fiecare obiect, folosind starea
-            de la începutul pasului. Mișcările și nașterile depind de locurile disponibile și de
-            conflictele dintre agenți.
-          </p>
-          <ol class="mt-3 list-decimal space-y-3 pl-5">
-            @for (rule of definition.rules; track $index) {
-              <li>{{ rule | ruleSummary: definition.object_types }}</li>
+        <div>
+          <h4 class="text-sm font-semibold">Reguli interpretate</h4>
+          <ol class="mt-2 divide-y divide-line-soft border-y border-line-soft">
+            @for (rule of definition.rules; track $index; let index = $index) {
+              @let part = rule | ruleParts: definition.object_types;
+              <li class="flex items-start gap-3 py-3">
+                <span
+                  class="w-5 shrink-0 text-right text-[13px] font-semibold text-ink-3 tabular-nums"
+                  aria-hidden="true"
+                  >{{ index + 1 }}</span
+                >
+                <div class="flex min-w-0 flex-1 flex-col gap-0.5 text-sm">
+                  <span class="break-words">
+                    <span class="text-ink-3">{{ part.target }} · </span>
+                    @if (part.always) {
+                      La fiecare pas
+                    } @else {
+                      <span class="text-ink-3">dacă </span>{{ part.condition }}
+                    }
+                  </span>
+                  <span class="font-semibold break-words">→ {{ part.actions.join('; ') }}</span>
+                </div>
+                <span
+                  class="shrink-0 text-[13px] font-semibold tabular-nums"
+                  [class]="part.chance === '100%' ? 'text-ink-3' : 'text-accent'"
+                  ><span class="sr-only">Probabilitate: </span>{{ part.chance }}</span
+                >
+              </li>
             } @empty {
-              <li>Starea se păstrează; nu sunt definite reguli.</li>
+              <li class="text-sm text-ink-2">Starea se păstrează; nu sunt definite reguli.</li>
             }
           </ol>
-        </details>
-        <details class="mt-4">
-          <summary>Inițializarea din descriere</summary>
-          @if (result.initialization.kind === 'random') {
-            <ul class="mt-2 list-disc space-y-2 pl-5">
-              @for (group of result.initialization.cells; track $index) {
-                <li>
-                  Celule „{{ typeName(group.type_id) }}”: pondere {{ group.weight }}.
-                  @for (property of group.properties | keyvalue; track property.key) {
-                    <span
-                      >{{ property.key }}: {{ property.value.min }}–{{ property.value.max }}.
-                    </span>
-                  }
-                </li>
-              }
-              @for (group of result.initialization.agents; track $index) {
-                <li>
-                  {{ group.count }} agenți „{{ typeName(group.type_id) }}”,
-                  {{
-                    group.cell_type == null
-                      ? 'pe orice teren'
-                      : 'pe teren „' + typeName(group.cell_type) + '”'
-                  }}.
-                  @for (property of group.properties | keyvalue; track property.key) {
-                    <span
-                      >{{ property.key }}: {{ property.value.min }}–{{ property.value.max }}.
-                    </span>
-                  }
-                </li>
-              }
-            </ul>
-          } @else {
-            <p class="mt-2">
-              Lume fixă de {{ dimensions().rows }} × {{ dimensions().columns }} celule, cu
-              {{ result.initialization.world.agents.length }} agenți.
-            </p>
-          }
-          <p class="mt-2 text-xs text-neutral-600 dark:text-neutral-400">
-            Inițializarea este păstrată din interpretare. Modifică descrierea pentru a schimba
-            distribuția sau agenții.
-          </p>
-        </details>
-      }
-      <fieldset [formGroup]="parameters" [disabled]="busy() !== null" class="mt-4 space-y-4">
-        <legend class="sr-only">Parametrii rulării</legend>
-        <p class="text-sm text-neutral-600 dark:text-neutral-400">
-          Simularea pornește de la generația 0. Folosește „Înainte” pentru a calcula următoarele
-          generații. Câteva sunt pregătite în avans, fără să schimbe generația afișată.
-        </p>
-        <div>
-          <label for="seed" class="mb-2 block">Seed</label>
-          <div class="flex flex-wrap items-center gap-2.5">
-            <input
-              id="seed"
-              type="number"
-              class="form-input w-52 max-w-full"
-              formControlName="seed"
-              min="0"
-              [max]="maxSeed"
-              step="1"
-              aria-describedby="seed-help"
-              [attr.aria-invalid]="
-                parameters.controls.seed.invalid && parameters.controls.seed.touched
-              "
-            />
-            <button type="button" class="button" (click)="generateSeed()">Seed aleatoriu</button>
-          </div>
-          <p id="seed-help" class="mt-1 text-xs text-neutral-600 dark:text-neutral-400">
-            Între 0 și {{ maxSeed }}. Seed-ul controlează generarea inițială și regulile
-            probabilistice. Același seed și aceeași configurație reproduc rezultatul.
-          </p>
         </div>
-        <div>
-          <label for="save-history" class="flex items-center gap-2">
-            <input id="save-history" type="checkbox" formControlName="saveHistory" />
-            Păstrează generațiile intermediare
-          </label>
-          @if (!parameters.controls.saveHistory.value) {
-            <p class="mt-1 text-xs text-neutral-600 dark:text-neutral-400">
-              Se va păstra doar generația curentă. Pașii anteriori nu vor putea fi redeschiși.
-            </p>
-          }
-        </div>
-        @if (configuration()) {
-          <div>
-            <label class="flex items-center gap-2">
-              <input type="checkbox" formControlName="randomize" />
-              Generează o lume aleatorie după seed
-            </label>
-            <p class="mt-1 text-xs text-neutral-600 dark:text-neutral-400">
-              Tipurile celulelor, proprietățile și pozițiile agenților sunt generate după setările
-              de mai jos. Debifează pentru lumea exactă din JSON.
-            </p>
-          </div>
-        }
-      </fieldset>
 
-      @if (configuration() && parameters.controls.randomize.value) {
-        <details class="mt-4">
-          <summary>Distribuție și proprietăți inițiale</summary>
-          <p class="mt-2 text-xs text-neutral-600 dark:text-neutral-400">
-            Ponderile sunt relative: 70 și 30 înseamnă probabilități de 70% și 30%. Numărul efectiv
-            de celule variază. Pentru proprietăți, minim egal cu maxim fixează o valoare.
-          </p>
-          <fieldset [disabled]="busy() !== null" class="mt-4 space-y-5">
-            <legend class="sr-only">Generarea lumii inițiale</legend>
-            @for (type of initialTypes(); track type.type_id) {
-              <div class="border-t border-neutral-300 pt-3 dark:border-neutral-700">
-                <h3 class="font-semibold">
-                  {{ type.name }}
-                  <span class="font-normal text-neutral-500">#{{ type.type_id }}</span>
-                </h3>
-                <div class="mt-3 flex flex-wrap gap-3">
-                  <label [for]="'weight-' + type.type_id" class="flex flex-col gap-1"
-                    >Pondere celule — {{ type.name }}
-                    <input
-                      [id]="'weight-' + type.type_id"
-                      type="number"
-                      class="form-input w-32"
-                      min="0"
-                      max="100"
-                      step="any"
-                      [value]="type.cell_weight"
-                      (input)="changeTypeSetting(type.type_id, 'cell_weight', $event)"
-                    />
-                  </label>
-                  <label [for]="'agents-' + type.type_id" class="flex flex-col gap-1"
-                    >Număr agenți — {{ type.name }}
-                    <input
-                      [id]="'agents-' + type.type_id"
-                      type="number"
-                      class="form-input w-32"
-                      min="0"
-                      step="1"
-                      [value]="type.agent_count"
-                      (input)="changeTypeSetting(type.type_id, 'agent_count', $event)"
-                    />
-                  </label>
-                  @if ((type.agent_count ?? 0) > 0) {
-                    <label [for]="'terrain-' + type.type_id" class="flex flex-col gap-1"
-                      >Teren pentru agenți — {{ type.name }}
-                      <select
-                        [id]="'terrain-' + type.type_id"
-                        class="form-input"
-                        (change)="changeTypeSetting(type.type_id, 'agent_cell_type', $event)"
-                      >
-                        <option value="" [selected]="type.agent_cell_type === null">
-                          Orice tip de celulă
-                        </option>
-                        @for (terrain of initialTypes(); track terrain.type_id) {
-                          <option
-                            [value]="terrain.type_id"
-                            [selected]="type.agent_cell_type === terrain.type_id"
-                          >
-                            {{ terrain.name }}
-                          </option>
-                        }
-                      </select>
+        @if (readyInterpretation(); as result) {
+          <details>
+            <summary class="text-sm font-medium">Detalii interpretare</summary>
+            <p id="interpretation-summary" class="hint mt-2 whitespace-pre-line">{{ result.summary }}</p>
+            @if (result.initialization.kind === 'random') {
+              <ul class="mt-2 list-disc space-y-2 pl-5 text-sm">
+                @for (group of result.initialization.cells; track $index) {
+                  <li>
+                    Celule „{{ typeName(group.type_id) }}”: pondere {{ group.weight }}.
+                    @for (property of group.properties | keyvalue; track property.key) {
+                      <span
+                        >{{ property.key }}: {{ property.value.min }}–{{ property.value.max }}.
+                      </span>
+                    }
+                  </li>
+                }
+                @for (group of result.initialization.agents; track $index) {
+                  <li>
+                    {{ group.count }} agenți „{{ typeName(group.type_id) }}”,
+                    {{
+                      group.cell_type == null
+                        ? 'pe orice teren'
+                        : 'pe teren „' + typeName(group.cell_type) + '”'
+                    }}.
+                    @for (property of group.properties | keyvalue; track property.key) {
+                      <span
+                        >{{ property.key }}: {{ property.value.min }}–{{ property.value.max }}.
+                      </span>
+                    }
+                  </li>
+                }
+              </ul>
+            } @else {
+              <p class="mt-2 text-sm">
+                Lume fixă de {{ dimensions().rows }} × {{ dimensions().columns }} celule, cu
+                {{ result.initialization.world.agents.length }} agenți.
+              </p>
+            }
+
+          </details>
+        }
+      </section>
+    } @else {
+      <div class="section flex flex-col gap-3">
+        <h2 class="section-title text-ink-2"><span class="step-number" aria-hidden="true">2</span>Ce a înțeles parserul</h2>
+        <p class="text-ink-2">
+          Alege o descriere gata de folosit sau scrie una și interpreteaz-o. Aici apar tipurile,
+          vecinătatea și regulile, ca să le verifici înainte de pornire.
+        </p>
+      </div>
+    }
+
+    <div class="section flex flex-col gap-5">
+      <h2 class="section-title" [class.text-ink-2]="!automaton()">
+        <span class="step-number" aria-hidden="true">3</span>Pornește
+      </h2>
+
+      @if (automaton()) {
+        <fieldset [formGroup]="parameters" [disabled]="busy() !== null" class="flex flex-col gap-4">
+          <legend class="sr-only">Parametrii rulării</legend>
+          <div class="flex flex-wrap gap-x-8 gap-y-4">
+            <div>
+              <label for="seed" class="field-label mb-1.5 block">Seed</label>
+              <div class="flex gap-2">
+                <input
+                  id="seed"
+                  type="number"
+                  class="form-input w-36 tabular-nums"
+                  formControlName="seed"
+                  min="0"
+                  [max]="maxSeed"
+                  step="1"
+                  aria-describedby="seed-help"
+                  [attr.aria-invalid]="
+                    parameters.controls.seed.invalid && parameters.controls.seed.touched
+                  "
+                />
+                <button type="button" class="button" (click)="generateSeed()">Seed aleatoriu</button>
+              </div>
+            </div>
+            <div>
+              <span class="field-label mb-1.5 block">Grilă</span>
+              <div class="flex gap-2">
+                <span
+                  class="flex min-h-11 items-center pr-1 whitespace-nowrap tabular-nums"
+                  >{{ dimensions().rows }} × {{ dimensions().columns }}</span
+                >
+                <button
+                  type="button"
+                  class="button"
+                  [disabled]="busy() !== null"
+                  [attr.aria-expanded]="editingGrid()"
+                  aria-controls="grid-size-options"
+                  aria-label="Schimbă dimensiunea grilei"
+                  (click)="editGridSize()"
+                >
+                  Schimbă
+                </button>
+              </div>
+            </div>
+          </div>
+          <p id="seed-help" class="hint -mt-2">Același seed și aceeași descriere dau aceeași simulare.</p>
+          <div>
+            <label for="save-history" class="flex items-center gap-2.5">
+              <input id="save-history" type="checkbox" class="size-[18px]" formControlName="saveHistory" />
+              Păstrează generațiile intermediare
+            </label>
+            @if (!parameters.controls.saveHistory.value) {
+              <p class="hint mt-1">
+                Se va păstra doar generația curentă. Pașii anteriori nu vor putea fi redeschiși.
+              </p>
+            }
+          </div>
+          @if (configuration()) {
+            <div>
+              <label class="flex items-center gap-2.5">
+                <input type="checkbox" class="size-[18px]" formControlName="randomize" />
+                Generează o lume aleatorie după seed
+              </label>
+              <p class="hint mt-1">Debifează pentru lumea exactă din JSON.</p>
+            </div>
+          }
+        </fieldset>
+
+        @if (editingGrid()) {
+          <form
+            id="grid-size-options"
+            [formGroup]="gridSize"
+            (ngSubmit)="applyGridSize()"
+            class="border-l-2 border-line-strong pl-4"
+          >
+            <fieldset [disabled]="busy() !== null">
+              <legend class="sr-only">Dimensiunea grilei</legend>
+              <div class="flex flex-wrap gap-3">
+                <label for="grid-rows" class="flex flex-col gap-1.5 text-sm"
+                  >Rânduri
+                  <input
+                    id="grid-rows"
+                    type="number"
+                    class="form-input w-28"
+                    formControlName="rows"
+                    min="1"
+                    max="100000"
+                    step="1"
+                  />
+                </label>
+                <label for="grid-columns" class="flex flex-col gap-1.5 text-sm"
+                  >Coloane
+                  <input
+                    id="grid-columns"
+                    type="number"
+                    class="form-input w-28"
+                    formControlName="columns"
+                    min="1"
+                    max="100000"
+                    step="1"
+                  />
+                </label>
+              </div>
+              <p class="hint mt-2">
+                @if (fixedWorld()) {
+                  În modul din JSON, modelul inițial rămâne în colțul stânga-sus. Celulele noi sunt
+                  de tip „{{ newCellType()?.name }}”, cu valorile implicite. La micșorare se decupează
+                  celulele din afara grilei; agenții trebuie să rămână în interior. Generarea
+                  aleatorie folosește dimensiunea nouă pentru întreaga grilă.
+                } @else {
+                  Lumea va fi generată în dimensiunea aleasă, folosind inițializarea din descriere și
+                  seed-ul curent.
+                }
+              </p>
+              <div class="mt-3 flex flex-wrap gap-2.5">
+                <button type="submit" class="button">Aplică dimensiunea</button>
+                <button type="button" class="button" (click)="cancelGridSize()">Renunță</button>
+              </div>
+            </fieldset>
+          </form>
+        }
+
+        @if (configuration() && parameters.controls.randomize.value) {
+          <details>
+            <summary class="text-sm font-medium">Distribuție și proprietăți inițiale</summary>
+            <p class="hint mt-2">
+              Ponderile sunt relative: 70 și 30 înseamnă probabilități de 70% și 30%. Numărul
+              efectiv de celule variază. Pentru proprietăți, minim egal cu maxim fixează o valoare.
+            </p>
+            <fieldset [disabled]="busy() !== null" class="mt-4 space-y-5">
+              <legend class="sr-only">Generarea lumii inițiale</legend>
+              @for (type of initialTypes(); track type.type_id) {
+                <div class="border-t border-line-soft pt-3">
+                  <h3 class="font-semibold">
+                    {{ type.name }}
+                    <span class="font-normal text-ink-3">#{{ type.type_id }}</span>
+                  </h3>
+                  <div class="mt-3 flex flex-wrap gap-3">
+                    <label [for]="'weight-' + type.type_id" class="flex flex-col gap-1 text-sm"
+                      >Pondere celule — {{ type.name }}
+                      <input
+                        [id]="'weight-' + type.type_id"
+                        type="number"
+                        class="form-input w-32"
+                        min="0"
+                        max="100"
+                        step="any"
+                        [value]="type.cell_weight"
+                        (input)="changeTypeSetting(type.type_id, 'cell_weight', $event)"
+                      />
                     </label>
+                    <label [for]="'agents-' + type.type_id" class="flex flex-col gap-1 text-sm"
+                      >Număr agenți — {{ type.name }}
+                      <input
+                        [id]="'agents-' + type.type_id"
+                        type="number"
+                        class="form-input w-32"
+                        min="0"
+                        step="1"
+                        [value]="type.agent_count"
+                        (input)="changeTypeSetting(type.type_id, 'agent_count', $event)"
+                      />
+                    </label>
+                    @if ((type.agent_count ?? 0) > 0) {
+                      <label [for]="'terrain-' + type.type_id" class="flex flex-col gap-1 text-sm"
+                        >Teren pentru agenți — {{ type.name }}
+                        <select
+                          [id]="'terrain-' + type.type_id"
+                          class="form-input"
+                          (change)="changeTypeSetting(type.type_id, 'agent_cell_type', $event)"
+                        >
+                          <option value="" [selected]="type.agent_cell_type === null">
+                            Orice tip de celulă
+                          </option>
+                          @for (terrain of initialTypes(); track terrain.type_id) {
+                            <option
+                              [value]="terrain.type_id"
+                              [selected]="type.agent_cell_type === terrain.type_id"
+                            >
+                              {{ terrain.name }}
+                            </option>
+                          }
+                        </select>
+                      </label>
+                    }
+                  </div>
+                  @for (
+                    property of type.properties;
+                    track property.name;
+                    let propertyIndex = $index
+                  ) {
+                    <div class="mt-3">
+                      <p class="hint">
+                        {{ property.name }} ·
+                        {{ property.definition.integer_only ? 'întreg' : 'zecimal' }} · limite
+                        {{ property.definition.min_value }} … {{ property.definition.max_value }}
+                      </p>
+                      <div class="mt-1 flex flex-wrap gap-3">
+                        <label
+                          [for]="'minimum-' + type.type_id + '-' + propertyIndex"
+                          class="flex flex-col gap-1 text-sm"
+                          >Minim {{ type.name }}.{{ property.name }}
+                          <input
+                            [id]="'minimum-' + type.type_id + '-' + propertyIndex"
+                            type="number"
+                            class="form-input w-36"
+                            [min]="property.definition.min_value"
+                            [max]="property.definition.max_value"
+                            [step]="property.definition.integer_only ? 1 : 'any'"
+                            [value]="property.minimum"
+                            (input)="
+                              changePropertySetting(type.type_id, property.name, 'minimum', $event)
+                            "
+                          />
+                        </label>
+                        <label
+                          [for]="'maximum-' + type.type_id + '-' + propertyIndex"
+                          class="flex flex-col gap-1 text-sm"
+                          >Maxim {{ type.name }}.{{ property.name }}
+                          <input
+                            [id]="'maximum-' + type.type_id + '-' + propertyIndex"
+                            type="number"
+                            class="form-input w-36"
+                            [min]="property.definition.min_value"
+                            [max]="property.definition.max_value"
+                            [step]="property.definition.integer_only ? 1 : 'any'"
+                            [value]="property.maximum"
+                            (input)="
+                              changePropertySetting(type.type_id, property.name, 'maximum', $event)
+                            "
+                          />
+                        </label>
+                      </div>
+                    </div>
                   }
                 </div>
-                @for (
-                  property of type.properties;
-                  track property.name;
-                  let propertyIndex = $index
-                ) {
-                  <div class="mt-3">
-                    <p class="text-xs text-neutral-600 dark:text-neutral-400">
-                      {{ property.name }} ·
-                      {{ property.definition.integer_only ? 'întreg' : 'zecimal' }} · limite
-                      {{ property.definition.min_value }} … {{ property.definition.max_value }}
-                    </p>
-                    <div class="mt-1 flex flex-wrap gap-3">
-                      <label
-                        [for]="'minimum-' + type.type_id + '-' + propertyIndex"
-                        class="flex flex-col gap-1"
-                        >Minim {{ type.name }}.{{ property.name }}
-                        <input
-                          [id]="'minimum-' + type.type_id + '-' + propertyIndex"
-                          type="number"
-                          class="form-input w-36"
-                          [min]="property.definition.min_value"
-                          [max]="property.definition.max_value"
-                          [step]="property.definition.integer_only ? 1 : 'any'"
-                          [value]="property.minimum"
-                          (input)="
-                            changePropertySetting(type.type_id, property.name, 'minimum', $event)
-                          "
-                        />
-                      </label>
-                      <label
-                        [for]="'maximum-' + type.type_id + '-' + propertyIndex"
-                        class="flex flex-col gap-1"
-                        >Maxim {{ type.name }}.{{ property.name }}
-                        <input
-                          [id]="'maximum-' + type.type_id + '-' + propertyIndex"
-                          type="number"
-                          class="form-input w-36"
-                          [min]="property.definition.min_value"
-                          [max]="property.definition.max_value"
-                          [step]="property.definition.integer_only ? 1 : 'any'"
-                          [value]="property.maximum"
-                          (input)="
-                            changePropertySetting(type.type_id, property.name, 'maximum', $event)
-                          "
-                        />
-                      </label>
-                    </div>
-                  </div>
-                }
-              </div>
-            }
-          </fieldset>
-        </details>
-      }
-
-      <div class="mt-5 flex flex-wrap items-center gap-2.5">
-        <span>Grilă: {{ dimensions().rows }} × {{ dimensions().columns }}</span>
-        <button
-          type="button"
-          class="button"
-          [disabled]="busy() !== null"
-          [attr.aria-expanded]="editingGrid()"
-          aria-controls="grid-size-options"
-          (click)="editGridSize()"
-        >
-          Schimbă dimensiunea
-        </button>
-      </div>
-      @if (editingGrid()) {
-        <form
-          id="grid-size-options"
-          [formGroup]="gridSize"
-          (ngSubmit)="applyGridSize()"
-          class="mt-4"
-        >
-          <fieldset [disabled]="busy() !== null">
-            <legend class="sr-only">Dimensiunea grilei</legend>
-            <div class="flex flex-wrap gap-3">
-              <label for="grid-rows" class="flex flex-col gap-2"
-                >Rânduri
-                <input
-                  id="grid-rows"
-                  type="number"
-                  class="form-input w-28"
-                  formControlName="rows"
-                  min="1"
-                  max="100000"
-                  step="1"
-                />
-              </label>
-              <label for="grid-columns" class="flex flex-col gap-2"
-                >Coloane
-                <input
-                  id="grid-columns"
-                  type="number"
-                  class="form-input w-28"
-                  formControlName="columns"
-                  min="1"
-                  max="100000"
-                  step="1"
-                />
-              </label>
-            </div>
-            <p class="mt-2 text-xs text-neutral-600 dark:text-neutral-400">
-              @if (fixedWorld()) {
-                În modul din JSON, modelul inițial rămâne în colțul stânga-sus. Celulele noi sunt de
-                tip „{{ newCellType()?.name }}”, cu valorile implicite. La micșorare se decupează
-                celulele din afara grilei; agenții trebuie să rămână în interior. Generarea
-                aleatorie folosește dimensiunea nouă pentru întreaga grilă.
-              } @else {
-                Lumea va fi generată în dimensiunea aleasă, folosind inițializarea din descriere și
-                seed-ul curent.
               }
-            </p>
-            <div class="mt-3 flex flex-wrap gap-2.5">
-              <button type="submit" class="button">Aplică dimensiunea</button>
-              <button type="button" class="button" (click)="cancelGridSize()">Renunță</button>
-            </div>
-          </fieldset>
-        </form>
+            </fieldset>
+          </details>
+        }
+      } @else {
+        <p class="text-ink-2">Parametrii apar după ce descrierea este interpretată.</p>
       }
-    </section>
-  }
 
-  <fieldset
-    [disabled]="busy() !== null || automaton() === null || editingGrid()"
-    class="mt-6 flex flex-wrap gap-2.5"
-  >
-    <legend class="sr-only">Rularea simulării</legend>
-    <button type="button" class="button" (click)="validate()">Validează</button>
-    <button type="button" class="button button-primary" (click)="run()">Pornește</button>
-  </fieldset>
+      <fieldset
+        [disabled]="busy() !== null || automaton() === null || editingGrid()"
+        class="flex flex-wrap gap-2.5 border-t border-line-soft pt-5"
+      >
+        <legend class="sr-only">Rularea simulării</legend>
+        <button type="button" class="button" (click)="validate()">Validează</button>
+        <button type="button" class="button button-strong" (click)="run()">Pornește</button>
+      </fieldset>
 
-  @if (busy() === 'interpreting') {
-    <p class="status-message" role="status">Se interpretează descrierea…</p>
-  } @else if (busy() === 'loading') {
-    <p class="status-message" role="status">Se încarcă configurația…</p>
-  } @else if (busy() === 'validating') {
-    <p class="status-message" role="status">Se pregătește și se validează configurația…</p>
-  } @else if (busy() === 'running') {
-    <p class="status-message" role="status">Se pregătește și se salvează starea inițială…</p>
-  }
-  @if (error()) {
-    <p class="status-message status-error" role="alert">{{ error() }}</p>
-  }
-  @if (message()) {
-    <p class="status-message" role="status">{{ message() }}</p>
-  }
+      @if (busy() === 'validating') {
+        <p class="status-message mt-0" role="status">Se pregătește și se validează configurația…</p>
+      } @else if (busy() === 'running') {
+        <p class="status-message mt-0" role="status">Se pregătește și se salvează starea inițială…</p>
+      }
+      @if (error() && automaton()) {
+        <p class="status-message status-error mt-0" role="alert">{{ error() }}</p>
+      }
+      @if (message()) {
+        <p class="status-message mt-0" role="status">{{ message() }}</p>
+      }
+    </div>
+  </div>
 </div>

@@ -1,0 +1,209 @@
+<div class="mb-6 flex flex-wrap items-end justify-between gap-4">
+  <div class="min-w-0">
+    <h1 class="page-title">Rețele neuronale</h1>
+    <p class="mt-1.5 max-w-3xl text-sm text-ink-2">
+      Fiecare rețea a învățat o regulă doar din generațiile simulatorului, fără să vadă descrierea.
+      Pe pagina unei simulări, rețeaua pornește din generația 0 și e comparată cu simulatorul.
+    </p>
+  </div>
+  @if (!training()) {
+    <button type="button" class="button button-primary" (click)="openTraining()">
+      Antrenează o rețea pentru o regulă nouă
+    </button>
+  }
+</div>
+
+@if (training()) {
+  <section class="section mb-10 flex flex-col gap-4" aria-labelledby="train-title">
+    <h2 id="train-title" class="section-title">Antrenează o rețea pentru o regulă nouă</h2>
+    @if (fromSimulation() === null) {
+      <form class="flex flex-col gap-2.5" (submit)="$event.preventDefault(); interpret()">
+        <label for="train-description" class="field-label">Descrierea regulii</label>
+        <textarea
+          id="train-description"
+          class="form-input min-h-40 w-full resize-y font-mono text-[13px] leading-relaxed"
+          [formControl]="description"
+          spellcheck="false"
+          placeholder="Tipuri: s0, s1, s2; Vecinătate: Moore; Regula: dacă este s0 și are cel puțin 2 vecini s1, devine s1; …"
+        ></textarea>
+        <div>
+          <button
+            type="submit"
+            class="button"
+            [disabled]="interpreting() || !description.value.trim()"
+          >
+            {{ interpreting() ? 'Se interpretează…' : 'Interpretează' }}
+          </button>
+        </div>
+      </form>
+    } @else if (interpreting()) {
+      <p class="status-message mt-0" role="status">Se încarcă regula simulării…</p>
+    }
+    @if (ruleError()) {
+      <p class="status-message status-error mt-0" role="alert">{{ ruleError() }}</p>
+    }
+    @if (automaton(); as rule) {
+      <div class="flex flex-col gap-3 border-l-2 border-accent pl-4" aria-live="polite">
+        <p class="text-sm">
+          <span class="font-semibold">{{ rule.name }}</span>
+          <span class="text-ink-2"> · din {{ ruleSource() }}</span>
+          @if (fromSimulation(); as id) {
+            <a [routerLink]="['/simulations', id]" class="ml-2 text-accent hover:underline"
+              >Înapoi la simulare</a
+            >
+          }
+        </p>
+        @if (match() === 'loading') {
+          <p class="text-sm text-ink-3">Se caută în catalog…</p>
+        } @else if (matchState(); as found) {
+          @if (found.network && !trainingFor(rule)) {
+            <p class="text-sm text-ink-2">
+              Regula are deja o rețea: <span class="font-semibold">{{ found.network.name }}</span
+              >.
+              @if (found.trainable) {
+                Poți antrena încă una; va apărea lângă ea.
+              }
+            </p>
+          } @else if (!found.trainable && !found.network) {
+            <p class="text-sm text-ink-2">{{ found.reason }}</p>
+          } @else if (found.table && !found.network) {
+            <p class="text-sm text-ink-2">Tabelul regulii: {{ found.table }}.</p>
+          }
+          @if (found.trainable) {
+            <app-network-training [automaton]="rule" />
+          }
+        }
+      </div>
+    }
+  </section>
+}
+
+@if (loading()) {
+  <p class="status-message" role="status">Se încarcă catalogul…</p>
+} @else if (error()) {
+  <p class="status-message status-error" role="alert">{{ error() }}</p>
+} @else {
+  <section class="section mb-10" aria-labelledby="pretrained-title">
+    <h2 id="pretrained-title" class="section-title pb-2">Pre-antrenate</h2>
+    <div class="relative overflow-x-auto">
+      <table class="data-table min-w-[56rem]">
+        <thead>
+          <tr>
+            <th scope="col">Rețea</th>
+            <th scope="col">Pentru ce reguli</th>
+            <th scope="col" class="text-right">Parametri</th>
+            <th scope="col">Comparația</th>
+            <th scope="col">Verificată pe</th>
+            <th scope="col">Descrieri gata</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (entry of pretrained(); track entry.id) {
+            <tr>
+              <td>
+                <span class="font-semibold">{{ entry.name }}</span>
+                @if (entry.tag) {
+                  <span class="block text-xs text-ink-3">{{ entry.tag }}</span>
+                }
+                @if (entry.missing) {
+                  <span class="block text-xs text-danger">modelul nu este salvat</span>
+                }
+              </td>
+              <td class="text-sm">{{ entry.rules }}</td>
+              <td class="text-right tabular-nums">
+                {{ entry.parameters === undefined ? '—' : count(entry.parameters) }}
+              </td>
+              <td class="text-sm">{{ entry.comparison }}</td>
+              <td class="text-sm">{{ entry.verified }}</td>
+              <td class="text-sm">{{ entry.examples?.join(', ') || '—' }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="section mb-10" aria-labelledby="trained-title">
+    <h2 id="trained-title" class="section-title pb-2">Antrenate de tine</h2>
+    @if (trained().length === 0) {
+      <p class="text-sm text-ink-2">
+        Încă nicio rețea. Când o regulă nu are rețea, o poți antrena de aici, din pagina de simulare
+        nouă sau din pagina simulării.
+      </p>
+    } @else {
+      <div class="relative overflow-x-auto">
+        <table class="data-table min-w-[48rem]">
+          <thead>
+            <tr>
+              <th scope="col">Rețea</th>
+              <th scope="col">Pentru ce reguli</th>
+              <th scope="col" class="text-right">Parametri</th>
+              <th scope="col">Comparația</th>
+              <th scope="col">Verificată pe</th>
+              <th scope="col"><span class="sr-only">Acțiuni</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (entry of trained(); track entry.id) {
+              <tr>
+                <td>
+                  <span class="font-semibold">{{ entry.name }}</span>
+                  @if (entry.trained_at) {
+                    <span class="block text-xs text-ink-3"
+                      >antrenată pe {{ entry.trained_at }}</span
+                    >
+                  }
+                </td>
+                <td class="text-sm">{{ entry.rules }}</td>
+                <td class="text-right tabular-nums">
+                  {{ entry.parameters === undefined ? '—' : count(entry.parameters) }}
+                </td>
+                <td class="text-sm">{{ entry.comparison }}</td>
+                <td class="text-sm">{{ entry.verified }}</td>
+                <td class="text-right">
+                  @if (confirmingDelete() === entry.id) {
+                    <span class="inline-flex flex-wrap justify-end gap-2">
+                      <button
+                        type="button"
+                        class="button button-danger"
+                        [disabled]="deleting()"
+                        (click)="confirmDelete()"
+                      >
+                        {{ deleting() ? 'Se șterge…' : 'Șterge definitiv' }}
+                      </button>
+                      <button
+                        type="button"
+                        class="button"
+                        [disabled]="deleting()"
+                        (click)="confirmingDelete.set(null)"
+                      >
+                        Renunță
+                      </button>
+                    </span>
+                  } @else {
+                    <button
+                      type="button"
+                      class="button button-quiet-danger"
+                      [attr.aria-label]="'Șterge rețeaua ' + entry.name"
+                      (click)="askDelete(entry.id)"
+                    >
+                      Șterge
+                    </button>
+                  }
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+      @if (deleteError()) {
+        <p class="status-message status-error" role="alert">{{ deleteError() }}</p>
+      }
+    }
+  </section>
+
+  <p class="hint max-w-3xl">
+    Agenții (ecosistemul) nu pot fi învățați: se mișcă și au propriile proprietăți, iar o rețea de
+    aici învață doar cum se schimbă o celulă după vecinii ei.
+  </p>
+}

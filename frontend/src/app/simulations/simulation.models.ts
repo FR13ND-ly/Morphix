@@ -214,6 +214,45 @@ export interface SimulationListResponse {
   page_size: number;
 }
 
+export interface ValueGeneration {
+  simulator: number[][];
+  network: number[][];
+  mean_error: number;
+  max_error: number;
+}
+
+export interface NetworkGeneration {
+  generation: number;
+  simulator: number[][];
+  network: number[][];
+  mismatched_cells: number;
+  values?: ValueGeneration | null;
+}
+
+export interface NetworkOption {
+  id: string;
+  name: string;
+  fits: boolean;
+  reason: string | null;
+}
+
+export type NetworkComparison = 'cells' | 'proportions' | 'values';
+
+export interface NetworkRollout {
+  available: boolean;
+  reason: string | null;
+  trainable: boolean;
+  model: string | null;
+  network: string | null;
+  kind: string | null;
+  comparison: NetworkComparison | null;
+  rule: string | null;
+  rule_bits: string | null;
+  networks: NetworkOption[];
+  max_generation: number;
+  generations: NetworkGeneration[];
+}
+
 export interface AnalysisRequest {
   generation: number;
   type_id: number;

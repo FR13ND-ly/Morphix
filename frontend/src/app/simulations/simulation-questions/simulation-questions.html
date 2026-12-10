@@ -1,0 +1,269 @@
+<div class="flex max-h-[calc(90vh-2px)] flex-col">
+  <div class="flex items-center justify-between gap-4 border-b border-line px-5 py-3">
+    <h2 id="questions-title" class="text-lg font-semibold">Întrebări</h2>
+    <button type="button" class="button" (click)="closed.emit()">Închide</button>
+  </div>
+
+  <div
+    role="tablist"
+    aria-label="Întrebări"
+    class="flex flex-wrap gap-x-1 border-b border-line px-3"
+    (keydown)="moveTab($event)"
+  >
+    @for (name of tabs; track name; let index = $index) {
+      <button
+        type="button"
+        role="tab"
+        class="nav-link min-h-12"
+        [class.nav-link-active]="tab() === index"
+        [id]="'question-tab-' + index"
+        aria-controls="question-panel"
+        [attr.aria-selected]="tab() === index"
+        [tabIndex]="tab() === index ? 0 : -1"
+        (click)="tab.set(index)"
+      >
+        {{ index + 1 }} · {{ name }}
+      </button>
+    }
+  </div>
+
+  <div
+    id="question-panel"
+    role="tabpanel"
+    class="min-h-[min(30rem,60vh)] overflow-auto px-5 py-5"
+    [attr.aria-labelledby]="'question-tab-' + tab()"
+  >
+    @switch (tab()) {
+      @case (0) {
+        <div class="flex flex-col gap-4">
+          <label class="flex flex-wrap items-center gap-2.5 text-lg font-semibold">
+            Starea la generația
+            <input
+              class="form-input w-24 text-base font-normal"
+              type="number"
+              min="0"
+              max="1000"
+              step="1"
+              [value]="generationText()"
+              (input)="setGeneration($event)"
+            />
+          </label>
+          @if (generation() === null) {
+            <p class="status-message status-error mt-0" role="alert">
+              Alege o generație între 0 și 1000.
+            </p>
+          } @else if (atGenerationError()) {
+            <p class="status-message status-error mt-0" role="alert">{{ atGenerationError() }}</p>
+          } @else if (state(); as current) {
+            <div class="grid gap-5" [class]="network() ? 'sm:grid-cols-3' : 'max-w-sm'">
+              <figure class="flex min-w-0 flex-col gap-2">
+                <figcaption class="text-sm font-semibold">Simulatorul</figcaption>
+                <app-cell-grid
+                  [colors]="current.simulator"
+                  [label]="'Simulatorul la generația ' + current.generation"
+                />
+              </figure>
+              @if (network()) {
+                <figure class="flex min-w-0 flex-col gap-2">
+                  <figcaption class="text-sm font-semibold">
+                    {{
+                      current.generation === 0
+                        ? 'Rețeaua: lumea inițială'
+                        : 'Rețeaua, din generația 0'
+                    }}
+                  </figcaption>
+                  @if (current.network) {
+                    <app-cell-grid
+                      [colors]="current.network"
+                      [marked]="current.wrong"
+                      [label]="'Rețeaua la generația ' + current.generation"
+                    />
+                  } @else {
+                    <div
+                      class="grid aspect-square place-items-center bg-muted p-6 text-center text-sm text-ink-3"
+                    >
+                      @if (current.generation > (network()?.max_generation ?? 0)) {
+                        Pe grila asta, rețeaua merge până la generația
+                        {{ network()?.max_generation }}.
+                      } @else {
+                        Rețeaua are generațiile 0–{{ networkLast() }}. Pentru mai multe, folosește
+                        „Adaugă generații”.
+                      }
+                    </div>
+                  }
+                </figure>
+                <figure class="flex min-w-0 flex-col gap-2">
+                  <figcaption class="text-sm font-semibold tabular-nums">
+                    Diferențe: {{ current.differenceText }}
+                  </figcaption>
+                  @if (current.differences) {
+                    <app-cell-grid
+                      [colors]="current.differences"
+                      label="Celulele în care rețeaua diferă de simulator"
+                    />
+                  } @else {
+                    <div class="aspect-square bg-muted"></div>
+                  }
+                </figure>
+              }
+            </div>
+          } @else {
+            <p class="status-message mt-0" role="status">Se calculează…</p>
+          }
+        </div>
+      }
+      @case (1) {
+        <div class="flex flex-col gap-3">
+          <h3 class="text-lg font-semibold">Când se stabilizează?</h3>
+          @if (longRunError()) {
+            <p class="status-message status-error mt-0" role="alert">{{ longRunError() }}</p>
+          } @else if (stable(); as answer) {
+            <p class="text-2xl font-semibold">{{ answer.lead }}</p>
+            @if (answer.rest) {
+              <p class="text-ink-2">{{ answer.rest }}</p>
+            }
+          } @else {
+            <p class="status-message mt-0" role="status">Se calculează…</p>
+          }
+        </div>
+      }
+      @case (2) {
+        <div class="flex flex-col gap-4">
+          <h3 class="text-lg font-semibold">Apare configurația aceasta?</h3>
+          <div class="flex flex-wrap items-start gap-8">
+            <div
+              role="group"
+              aria-label="Configurația căutată"
+              class="grid w-36 shrink-0 gap-px border border-line bg-line"
+              [style.grid-template-columns]="
+                'repeat(' + (pattern()[0]?.length ?? 1) + ', minmax(0, 1fr))'
+              "
+            >
+              @for (line of pattern(); track $index; let r = $index) {
+                @for (id of line; track $index; let c = $index) {
+                  <button
+                    type="button"
+                    class="world-cell"
+                    [style.background-color]="typeColor(id)"
+                    [attr.aria-label]="'Rândul ' + r + ', coloana ' + c + ': ' + typeName(id)"
+                    (click)="cycleCell(r, c)"
+                  ></button>
+                }
+              }
+            </div>
+            <div class="flex min-w-0 flex-1 flex-col gap-3">
+              @if (longRunError()) {
+                <p class="status-message status-error mt-0" role="alert">{{ longRunError() }}</p>
+              } @else if (found(); as answer) {
+                <div aria-live="polite">
+                  <p class="text-2xl font-semibold">{{ answer.lead }}</p>
+                  @if (answer.rest) {
+                    <p class="text-ink-2">{{ answer.rest }}</p>
+                  }
+                </div>
+                @if (match(); as colors) {
+                  <div class="w-full max-w-60">
+                    <app-cell-grid
+                      [colors]="colors"
+                      [label]="
+                        'Grila la generația ' +
+                        longRun()?.pattern?.found_at +
+                        ', cu configurația evidențiată'
+                      "
+                    />
+                  </div>
+                }
+              } @else {
+                <p class="status-message mt-0" role="status">Se calculează…</p>
+              }
+            </div>
+          </div>
+        </div>
+      }
+      @case (3) {
+        <div class="flex flex-col gap-4">
+          <div class="flex flex-wrap items-center gap-2.5 text-lg font-semibold">
+            Câte celule
+            <select
+              class="form-input text-base font-normal"
+              aria-label="Tipul numărat"
+              (change)="setType($event)"
+            >
+              @for (type of types(); track type.id) {
+                <option [value]="type.id" [selected]="type.id === typeId()">{{ type.name }}</option>
+              }
+            </select>
+            la generația
+            <input
+              class="form-input w-24 text-base font-normal"
+              type="number"
+              min="0"
+              max="1000"
+              step="1"
+              aria-label="Generația"
+              [value]="generationText()"
+              (input)="setGeneration($event)"
+            /><span class="-ml-1.5">?</span>
+          </div>
+          @if (generation() === null) {
+            <p class="status-message status-error mt-0" role="alert">
+              Alege o generație între 0 și 1000.
+            </p>
+          } @else if (atGenerationError()) {
+            <p class="status-message status-error mt-0" role="alert">{{ atGenerationError() }}</p>
+          } @else if (atGeneration(); as result) {
+            <p class="flex flex-wrap items-baseline gap-x-3 tabular-nums">
+              <strong class="text-5xl font-semibold">{{ result.cell_count }}</strong>
+              <span class="text-ink-3">din {{ cellTotal() }}</span>
+              @if (result.agent_count > 0) {
+                <span class="text-ink-2">și {{ result.agent_count }} agenți</span>
+              }
+            </p>
+          } @else {
+            <p class="status-message mt-0" role="status">Se calculează…</p>
+          }
+        </div>
+      }
+      @case (4) {
+        <div class="flex flex-col gap-4">
+          <h3 class="text-lg font-semibold">Intră într-un ciclu?</h3>
+          @if (longRunError()) {
+            <p class="status-message status-error mt-0" role="alert">{{ longRunError() }}</p>
+          } @else if (cycle(); as answer) {
+            <div>
+              <p class="text-2xl font-semibold">{{ answer.lead }}</p>
+              @if (answer.rest) {
+                <p class="text-ink-2">{{ answer.rest }}</p>
+              }
+            </div>
+            @if (cycleWorlds(); as worlds) {
+              <div class="flex flex-wrap items-center gap-5">
+                <figure class="flex w-60 flex-col gap-2">
+                  <figcaption class="text-sm font-semibold">
+                    Generația {{ worlds.first.generation }}
+                  </figcaption>
+                  <app-cell-grid
+                    [colors]="worlds.first.colors"
+                    [label]="'Generația ' + worlds.first.generation"
+                  />
+                </figure>
+                <span class="text-3xl text-ink-3" aria-label="este identică cu">=</span>
+                <figure class="flex w-60 flex-col gap-2">
+                  <figcaption class="text-sm font-semibold">
+                    Generația {{ worlds.again.generation }}
+                  </figcaption>
+                  <app-cell-grid
+                    [colors]="worlds.again.colors"
+                    [label]="'Generația ' + worlds.again.generation"
+                  />
+                </figure>
+              </div>
+            }
+          } @else {
+            <p class="status-message mt-0" role="status">Se calculează…</p>
+          }
+        </div>
+      }
+    }
+  </div>
+</div>

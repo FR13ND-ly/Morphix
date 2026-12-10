@@ -1,31 +1,58 @@
 @import 'tailwindcss';
 
+/* Design tokens: each color has a light and a dark value, picked by prefers-color-scheme. */
+@theme {
+  --color-surface: light-dark(#ffffff, #1c1d21);
+  --color-muted: light-dark(#f3f4f7, #25272c);
+  --color-line: light-dark(#e1e4ea, #33363c);
+  --color-line-soft: light-dark(#eef0f3, #2a2c31);
+  --color-line-strong: light-dark(#c9ced6, #4a4e56);
+  --color-ink: light-dark(#14161b, #ecedef);
+  --color-ink-2: light-dark(#4a505c, #b6bac2);
+  --color-ink-3: light-dark(#5b616e, #9a9fa8);
+  --color-accent: light-dark(#1f5fb8, #7aaaf0);
+  --color-accent-ink: light-dark(#ffffff, #0c1a2e);
+  --color-accent-soft: light-dark(#e8f0fb, #1c2a3f);
+  --color-accent-soft-ink: light-dark(#174a8f, #a8c7f2);
+  --color-danger: light-dark(#b3261e, #f08c82);
+  --color-danger-ink: light-dark(#ffffff, #2a0e0b);
+  --color-danger-soft: light-dark(#fdf3f2, #36201e);
+  --color-danger-line: light-dark(#f1c9c4, #5e2c28);
+  --color-warning-soft: light-dark(#fff1e0, #3a2a14);
+  --color-warning-ink: light-dark(#8a4300, #f2c38a);
+}
+
 @layer base {
   :root {
     color-scheme: light dark;
-    --world-empty: light-dark(#f4f4f4, #282828);
-    --world-filled: light-dark(#373737, #dedede);
-    --world-type-2: light-dark(#999999, #777777);
-    --world-type-3: light-dark(#cccccc, #aaaaaa);
-    --world-type-4: light-dark(#666666, #555555);
-    /* Categorical chart slots in fixed order, validated for the white and #202020 surfaces. */
+    --world-empty: light-dark(#eef0f3, #2a2c31);
+    --world-filled: light-dark(#1f2329, #e4e6ea);
+    --world-type-2: light-dark(#8a93a3, #7d8390);
+    --world-type-3: light-dark(#c3c9d3, #565a63);
+    --world-type-4: light-dark(#4a505c, #a9aeb8);
+    /* Categorical chart slots in fixed order, validated for the white and dark card surfaces. */
     --series-1: light-dark(#257de0, #338ced);
     --series-2: light-dark(#f47230, #e76624);
     --series-3: light-dark(#00b894, #00a888);
     --series-4: light-dark(#f2a600, #d28e05);
-    --chart-grid: light-dark(#e5e5e5, #383838);
-    --chart-axis: light-dark(#bdbdbd, #555555);
-    --chart-surface: light-dark(#ffffff, #202020);
+    --chart-grid: light-dark(#e8eaee, #33363c);
+    --chart-axis: light-dark(#bcc1c9, #555a62);
+    --chart-surface: light-dark(#ffffff, #1c1d21);
     --error-cell: light-dark(#ec4647, #eb6263);
   }
 
   body {
-    @apply bg-white text-sm leading-relaxed text-neutral-800 dark:bg-[#202020] dark:text-neutral-200;
-    font-family: Arial, Helvetica, sans-serif;
+    @apply bg-surface text-[15px] leading-relaxed text-ink;
   }
 
-  :is(a, button, input, select, summary):focus-visible {
-    @apply outline-2 outline-offset-2 outline-blue-700 dark:outline-blue-300;
+  h1,
+  h2,
+  h3 {
+    @apply tracking-tight;
+  }
+
+  :is(a, button, input, select, textarea, summary):focus-visible {
+    @apply outline-2 outline-offset-2 outline-accent;
   }
 
   button:not(:disabled),
@@ -39,54 +66,121 @@
 }
 
 @layer components {
+  .page-title {
+    @apply text-3xl leading-tight font-bold sm:text-[34px];
+  }
+
+  /* A block of the page: a hairline above it, no box around it. */
+  .section {
+    @apply border-t border-line pt-5;
+  }
+
+  .section-title {
+    @apply flex items-baseline gap-2.5 text-lg font-semibold;
+  }
+
+  .step-number {
+    @apply text-ink-3 tabular-nums;
+  }
+
   .button {
-    @apply inline-flex min-h-9 items-center justify-center gap-2 rounded-[3px] border border-neutral-300 bg-neutral-100 px-3 py-1.5 text-sm text-neutral-800 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-200;
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded border border-line-strong bg-surface px-4 py-2 font-medium text-ink hover:bg-muted;
   }
 
   .button-primary {
-    @apply border-blue-700 bg-blue-700 text-white dark:border-blue-200 dark:bg-blue-200 dark:text-blue-950;
+    @apply border-accent bg-accent font-semibold text-accent-ink hover:bg-accent hover:brightness-110;
+  }
+
+  .button-strong {
+    @apply border-ink bg-ink font-semibold text-surface hover:bg-ink hover:opacity-90;
+  }
+
+  .button-danger {
+    @apply border-danger bg-danger font-semibold text-danger-ink hover:bg-danger hover:brightness-110;
+  }
+
+  .button-quiet-danger {
+    @apply border-danger-line text-danger hover:bg-danger-soft;
   }
 
   .form-input {
-    @apply min-h-9 min-w-0 rounded-[3px] border border-neutral-300 bg-white px-2 py-1.5 text-sm text-neutral-800 dark:border-neutral-600 dark:bg-[#202020] dark:text-neutral-200;
+    @apply min-h-11 min-w-0 rounded border border-line-strong bg-surface px-3 py-2 text-ink;
+  }
+
+  /* Smaller controls for a dense row of tools. */
+  .toolbar .button,
+  .toolbar .form-input {
+    @apply min-h-9 py-1 text-sm;
+  }
+
+  .toolbar .button {
+    @apply px-3;
+  }
+
+  .field-label {
+    @apply text-sm font-medium;
+  }
+
+  .hint {
+    @apply text-[13px] text-ink-3;
+  }
+
+  .tag {
+    @apply inline-flex items-center gap-1.5 rounded-sm bg-muted px-2 py-0.5 text-sm;
+  }
+
+  /* Flat notice strips: a colored rule on the left instead of a rounded box. */
+  .notice {
+    @apply border-l-[3px] px-4 py-3;
+  }
+
+  .notice-accent {
+    @apply border-accent bg-accent-soft text-accent-soft-ink;
+  }
+
+  .notice-warning {
+    @apply border-warning-ink bg-warning-soft text-warning-ink;
+  }
+
+  .notice-danger {
+    @apply border-danger bg-danger-soft;
   }
 
   .nav-link {
-    @apply rounded-[3px] px-2.5 py-1.5 text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100;
+    @apply -mb-px flex min-h-16 items-center border-b-2 border-transparent px-3 text-ink-2 hover:text-ink;
   }
 
   .nav-link-active {
-    @apply bg-neutral-100 font-semibold text-neutral-900 dark:bg-neutral-800 dark:text-neutral-100;
+    @apply border-ink font-semibold text-ink;
   }
 
   .text-link {
-    @apply text-blue-800 underline underline-offset-2 dark:text-blue-200;
+    @apply text-accent underline underline-offset-2;
   }
 
   .data-table {
-    @apply w-full border-collapse text-left text-sm;
+    @apply w-full border-separate border-spacing-0 text-left;
   }
 
   .data-table th,
   .data-table td {
-    @apply border-b border-neutral-300 py-3 pr-4 align-top dark:border-neutral-700;
+    @apply border-b border-line-soft py-3 pr-5 align-middle first:pl-0 last:pr-0;
   }
 
-  .data-table th {
-    @apply font-semibold;
+  .data-table thead th {
+    @apply border-line py-2.5 text-[13px] font-medium text-ink-3;
   }
 
-  .data-table th:last-child,
-  .data-table td:last-child {
-    @apply pr-0;
+  .data-table tbody tr:last-child > * {
+    @apply border-b-0;
   }
 
   .status-message {
-    @apply mt-3 text-sm text-neutral-600 dark:text-neutral-400;
+    @apply mt-3 text-sm text-ink-2;
   }
 
   .status-error {
-    @apply text-red-700 dark:text-red-300;
+    @apply text-danger;
   }
 
   .json-output {
@@ -98,6 +192,6 @@
   }
 
   .world-cell[aria-pressed='true'] {
-    @apply outline-2 -outline-offset-2 outline-blue-700 dark:outline-blue-300;
+    @apply outline-2 -outline-offset-2 outline-accent;
   }
 }

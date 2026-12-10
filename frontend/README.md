@@ -35,10 +35,8 @@ NN pornește Python din mediul `experiments/.venv`, cu modelele L11 disponibile.
 - `/simulations/:id`: generațiile salvate, grila celulelor, inspector de
   proprietăți, marcajele și tabelul agenților. Simularea poate fi ștearsă și de aici.
 
-Definițiile automatelor și lumile inițiale sunt în `backend/examples/`.
-Secțiunea „Exemple de test” păstrează Game of Life, Incendiu de pădure, Difuzie și
-Ecosistem cu agenți. Acestea acoperă celule discrete, reguli probabilistice,
-proprietăți numerice și agenți mobili. Alegerea exemplelor este temporară.
+Definițiile JSON ale automatelor și lumile inițiale sunt în `backend/examples/`,
+pentru testarea backend-ului; interfața pornește doar din descrieri.
 
 Formularul principal trimite `{ description }` la `/api/automata/interpret`.
 Pentru `ready`, afișează explicația, tipurile și regulile în fraze, prin
