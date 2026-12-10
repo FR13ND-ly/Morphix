@@ -1,5 +1,5 @@
 //! Read-only questions answered by replaying the original world and seed.
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 
@@ -11,7 +11,9 @@ use crate::{
         simulation::{SimulationRequest, world_history_units},
         world::World,
     },
+    networks::{NetworkKind, Signature},
     simulator,
+    value_rule::{ValueFamily, ValueRule},
 };
 
 #[derive(Debug, Deserialize)]
@@ -71,6 +73,222 @@ pub struct PredictionComparison {
 pub struct PredictionResponse {
     pub model: String,
     pub world: World,
+}
+
+pub const NETWORK_MAX_STEPS: usize = 1000;
+const NETWORK_MAX_CELL_STEPS: usize = 1_000_000;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RolloutResponse {
+    pub model: String,
+    pub generations: Vec<Vec<Vec<f64>>>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct NetworkRollout {
+    pub available: bool,
+    pub reason: Option<String>,
+    pub trainable: bool,
+    pub model: Option<String>,
+    pub network: Option<String>,
+    pub kind: Option<NetworkKind>,
+    pub comparison: Option<&'static str>,
+    pub rule: Option<String>,
+    pub rule_bits: Option<String>,
+    pub networks: Vec<NetworkOption>,
+    pub max_generation: usize,
+    pub generations: Vec<NetworkGeneration>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct NetworkOption {
+    pub id: String,
+    pub name: String,
+    pub fits: bool,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct NetworkMatch {
+    pub network: Option<NetworkOption>,
+    pub rule: Option<String>,
+    pub rule_bits: Option<String>,
+    pub reason: Option<String>,
+    pub trainable: bool,
+    pub table: Option<String>,
+    pub networks: Vec<NetworkOption>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetworkQuery {
+    #[serde(default)]
+    pub from: usize,
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct NetworkGeneration {
+    pub generation: usize,
+    pub simulator: Vec<Vec<u8>>,
+    pub network: Vec<Vec<u8>>,
+    pub mismatched_cells: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub values: Option<ValueGeneration>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ValueGeneration {
+    pub simulator: Vec<Vec<f64>>,
+    pub network: Vec<Vec<f64>>,
+    pub mean_error: f64,
+    pub max_error: f64,
+}
+
+#[derive(Debug, Clone)]
+pub struct NetworkPlan {
+    pub signature: Arc<Signature>,
+    pub max_generation: usize,
+}
+
+pub fn network_plan(saved: &SimulationRequest) -> Result<NetworkPlan, String> {
+    if !saved.initial_world.agents.is_empty() {
+        return Err(
+            "Simularea are agenți; rețelele pe grilă învață doar reguli locale ale celulelor."
+                .into(),
+        );
+    }
+    let cells = saved.initial_world.height() * saved.initial_world.width();
+    let max_generation = NETWORK_MAX_STEPS.min(NETWORK_MAX_CELL_STEPS / cells.max(1));
+    if max_generation == 0 {
+        return Err("Grila este prea mare pentru rețeaua neuronală.".into());
+    }
+    Ok(NetworkPlan {
+        signature: Signature::read(&saved.automaton),
+        max_generation,
+    })
+}
+
+pub fn compare_rollout(
+    saved: &SimulationRequest,
+    decode: impl Fn(&[Vec<f64>]) -> Result<Vec<Vec<u8>>, String>,
+    from: usize,
+    steps: usize,
+    rollout: RolloutResponse,
+) -> Result<Vec<NetworkGeneration>, String> {
+    let (frames, _) = simulator::run_with_checkpoint(
+        &saved.automaton,
+        &saved.initial_world,
+        steps,
+        saved.seed,
+        true,
+    )?;
+    if rollout.model.trim().is_empty()
+        || from > steps
+        || rollout.generations.len() != steps + 1 - from
+        || frames.len() != steps + 1
+    {
+        return Err("Rețeaua a returnat alt număr de generații.".into());
+    }
+    let rows = saved.initial_world.height();
+    let columns = saved.initial_world.width();
+    let generations = frames
+        .into_iter()
+        .skip(from)
+        .zip(rollout.generations)
+        .map(|(frame, network)| {
+            if network.len() != rows || network.iter().any(|row| row.len() != columns) {
+                return Err("Rețeaua a returnat o grilă incompatibilă.".to_owned());
+            }
+            let simulator: Vec<Vec<u8>> = frame
+                .world
+                .cells
+                .iter()
+                .map(|row| row.iter().map(|cell| cell.type_id).collect())
+                .collect();
+            let network = decode(&network)?;
+            let mismatched_cells = simulator
+                .iter()
+                .flatten()
+                .zip(network.iter().flatten())
+                .filter(|(expected, actual)| expected != actual)
+                .count();
+            Ok(NetworkGeneration {
+                generation: frame.generation,
+                simulator,
+                network,
+                mismatched_cells,
+                values: None,
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if from == 0 && generations[0].mismatched_cells != 0 {
+        return Err("Rețeaua trebuie să pornească din lumea inițială.".into());
+    }
+    Ok(generations)
+}
+
+pub fn compare_values(
+    saved: &SimulationRequest,
+    rule: &ValueRule,
+    from: usize,
+    steps: usize,
+    rollout: RolloutResponse,
+) -> Result<Vec<NetworkGeneration>, String> {
+    let (frames, _) = simulator::run_with_checkpoint(
+        &saved.automaton,
+        &saved.initial_world,
+        steps,
+        saved.seed,
+        true,
+    )?;
+    if rollout.model.trim().is_empty()
+        || from > steps
+        || rollout.generations.len() != steps + 1 - from
+        || frames.len() != steps + 1
+    {
+        return Err("Rețeaua a returnat alt număr de generații.".into());
+    }
+    let (rows, columns) = (saved.initial_world.height(), saved.initial_world.width());
+    let precision = match rule.family {
+        ValueFamily::Sandpile => 0.5,
+        ValueFamily::Diffusion => 0.05,
+    };
+    frames
+        .into_iter()
+        .skip(from)
+        .zip(rollout.generations)
+        .map(|(frame, network)| {
+            if network.len() != rows
+                || network
+                    .iter()
+                    .any(|row| row.len() != columns || row.iter().any(|v| !v.is_finite()))
+            {
+                return Err("Rețeaua a returnat o grilă incompatibilă.".to_owned());
+            }
+            let simulator = rule.values(&frame.world)?;
+            let errors: Vec<f64> = simulator
+                .iter()
+                .flatten()
+                .zip(network.iter().flatten())
+                .map(|(expected, actual)| (expected - actual).abs())
+                .collect();
+            Ok(NetworkGeneration {
+                generation: frame.generation,
+                simulator: vec![],
+                network: vec![],
+                mismatched_cells: errors.iter().filter(|e| **e >= precision).count(),
+                values: Some(ValueGeneration {
+                    mean_error: errors.iter().sum::<f64>() / errors.len().max(1) as f64,
+                    max_error: errors.iter().copied().fold(0.0, f64::max),
+                    simulator,
+                    network,
+                }),
+            })
+        })
+        .collect()
 }
 
 fn deterministic(automaton: &AutomatonDefinition) -> bool {

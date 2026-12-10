@@ -9,20 +9,29 @@ use std::{
 
 use backend::{
     models::{
+        automaton::AutomatonDefinition,
         interpretation::{CellInitialization, Initialization, PropertyRange},
         simulation::SimulationRequest,
         world::World,
     },
-    simulator, world_initializer,
+    networks,
+    rule_code::{FAMOUS_ELEMENTARY, FAMOUS_LIFE_LIKE, RuleCode},
+    rule_table::{self, RuleTable},
+    simulator,
+    value_rule::{ValueFamily, ValueRule},
+    world_initializer,
 };
 use chacha20::ChaCha12Rng;
-use rand::{SeedableRng, seq::SliceRandom};
+use rand::{RngExt, SeedableRng, seq::SliceRandom};
 use serde_json::json;
 
 const DENSITIES: [f64; 5] = [0.1, 0.2, 0.3, 0.4, 0.5];
+const WIDE_DENSITIES: [f64; 10] = [0.05, 0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85, 0.95];
+const FAMOUS_REPEATS: usize = 10;
 
 struct Options {
     automaton: String,
+    definition: Option<PathBuf>,
     output: PathBuf,
     simulations: usize,
     steps: usize,
@@ -35,6 +44,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             automaton: "game-of-life".to_owned(),
+            definition: None,
             output: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("../experiments/data/game-of-life.jsonl"),
             simulations: 200,
@@ -51,15 +61,23 @@ impl Options {
         let mut options = Self::default();
         let mut output_supplied = false;
         let mut columns_supplied = false;
+        let mut rows_supplied = false;
         let mut arguments = env::args().skip(1);
         while let Some(argument) = arguments.next() {
             if argument == "--help" || argument == "-h" {
                 println!(
                     "Export generations using the Morphix simulator.\n\
-                     Options: --automaton game-of-life|diffusion|rule-30|rule-30-center --output PATH \
-                     --simulations 200 --steps 50 --rows 20 --columns 20 --seed 42\n\
+                     Options: --automaton game-of-life|diffusion|rule-30|rule-30-center|\
+                     life-like|elementary --definition FILE.json --output PATH --simulations 200 \
+                     --steps 50 --rows 20 --columns 20 --seed 42\n\
                      rule-30 uses one row (64 columns unless given); rule-30-center exports the \
                      center column grown from one live cell for --steps generations.\n\
+                     life-like gives every simulation its own random B/S rule (famous rules only \
+                     in test); elementary runs all 256 one-row rules (a multiple of 256 \
+                     simulations; famous rules only in test).\n\
+                     --definition takes any automaton without agents (or a saved simulation) and \
+                     writes its rule table, read from the simulator, in the metadata; each \
+                     simulation mixes the types in its own random proportions.\n\
                      The output file must not already exist."
                 );
                 return Ok(None);
@@ -67,6 +85,7 @@ impl Options {
             if !matches!(
                 argument.as_str(),
                 "--automaton"
+                    | "--definition"
                     | "--output"
                     | "--simulations"
                     | "--steps"
@@ -81,6 +100,15 @@ impl Options {
                 .ok_or_else(|| format!("Missing value for {argument}"))?;
             match argument.as_str() {
                 "--automaton" => options.automaton = value,
+                "--definition" => {
+                    let path = PathBuf::from(value);
+                    options.automaton = path
+                        .file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .ok_or("Invalid definition file name")?
+                        .to_owned();
+                    options.definition = Some(path);
+                }
                 "--output" => {
                     options.output = PathBuf::from(value);
                     output_supplied = true;
@@ -95,7 +123,10 @@ impl Options {
                     match argument.as_str() {
                         "--simulations" => options.simulations = number,
                         "--steps" => options.steps = number,
-                        "--rows" => options.rows = number,
+                        "--rows" => {
+                            options.rows = number;
+                            rows_supplied = true;
+                        }
                         "--columns" => {
                             options.columns = number;
                             columns_supplied = true;
@@ -105,7 +136,9 @@ impl Options {
                 }
             }
         }
-        if options.automaton.starts_with("rule-30") {
+        if options.definition.is_none()
+            && (options.automaton.starts_with("rule-30") || options.automaton == "elementary")
+        {
             options.rows = 1;
             if !columns_supplied {
                 options.columns = 64;
@@ -115,17 +148,50 @@ impl Options {
             options.output = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join(format!("../experiments/data/{}.jsonl", options.automaton));
         }
+        if options.definition.is_some() && !rows_supplied && !columns_supplied {
+            (options.rows, options.columns) = (16, 16);
+        }
         options.validate()?;
         Ok(Some(options))
     }
 
     fn validate(&self) -> Result<(), String> {
+        if self.definition.is_some() {
+            if !(10..=10_000).contains(&self.simulations)
+                || !(1..=1_000).contains(&self.steps)
+                || self.rows == 0
+                || self.columns < 3
+                || self
+                    .rows
+                    .checked_mul(self.columns)
+                    .and_then(|cells| cells.checked_mul(self.steps + 1))
+                    .is_none_or(|units| units > 100_000)
+            {
+                return Err(
+                    "Use 10..10000 simulations, 1..1000 steps and a grid of at least \
+                            1 by 3 that fits 100000 saved states per simulation"
+                        .to_owned(),
+                );
+            }
+            return self
+                .seed
+                .checked_add(self.simulations as u64 - 1)
+                .map(|_| ())
+                .ok_or_else(|| "Seeds would overflow u64".to_owned());
+        }
         if !matches!(
             self.automaton.as_str(),
-            "game-of-life" | "diffusion" | "rule-30" | "rule-30-center"
+            "game-of-life"
+                | "diffusion"
+                | "rule-30"
+                | "rule-30-center"
+                | "life-like"
+                | "elementary"
         ) {
             return Err(
-                "Automaton must be game-of-life, diffusion, rule-30 or rule-30-center".to_owned(),
+                "Automaton must be game-of-life, diffusion, rule-30, rule-30-center, \
+                 life-like or elementary"
+                    .to_owned(),
             );
         }
         if self.automaton == "rule-30-center" {
@@ -138,7 +204,16 @@ impl Options {
         if !(10..=10_000).contains(&self.simulations) {
             return Err("Use between 10 and 10000 simulations".to_owned());
         }
-        let min_rows = if self.automaton == "rule-30" { 1 } else { 3 };
+        if self.automaton == "elementary" && !self.simulations.is_multiple_of(256) {
+            return Err("Elementary rules need a multiple of 256 simulations".to_owned());
+        }
+        if self.automaton == "life-like"
+            && self.simulations < 2 * FAMOUS_LIFE_LIKE.len() * FAMOUS_REPEATS
+        {
+            return Err("Use at least 160 simulations for life-like rules".to_owned());
+        }
+        let one_row = matches!(self.automaton.as_str(), "rule-30" | "elementary");
+        let min_rows = if one_row { 1 } else { 3 };
         if !(1..=1_000).contains(&self.steps) || self.rows < min_rows || self.columns < 3 {
             return Err(
                 "Use 1..1000 steps and a grid of at least 3 by 3 (one row for Rule 30)".to_owned(),
@@ -229,10 +304,303 @@ fn export_center_column(options: &Options, writer: &mut impl Write) -> Result<()
     write_json_line(writer, &json!({"kind": "center_column", "values": values}))
 }
 
+fn binary_initialization(density: f64) -> Initialization {
+    let cells = |type_id, weight| CellInitialization {
+        type_id,
+        weight,
+        properties: BTreeMap::new(),
+    };
+    Initialization::Random {
+        cells: vec![cells(0, 1.0 - density), cells(1, density)],
+        agents: vec![],
+    }
+}
+
+fn family_rules(options: &Options) -> Vec<RuleCode> {
+    if options.automaton == "elementary" {
+        return (0..options.simulations)
+            .map(|id| RuleCode::Elementary {
+                code: (id % 256) as u8,
+            })
+            .collect();
+    }
+    let mut rules: Vec<RuleCode> = FAMOUS_LIFE_LIKE
+        .iter()
+        .flat_map(|(birth, survival)| {
+            std::iter::repeat_n(RuleCode::life_like(birth, survival), FAMOUS_REPEATS)
+        })
+        .collect();
+    let mut seen: std::collections::HashSet<RuleCode> = rules.iter().cloned().collect();
+    let mut rng = ChaCha12Rng::seed_from_u64(options.seed);
+    while rules.len() < options.simulations {
+        let birth: Vec<u8> = (0..9).filter(|_| rng.random_bool(0.5)).collect();
+        let survival: Vec<u8> = (0..9).filter(|_| rng.random_bool(0.5)).collect();
+        let rule = RuleCode::life_like(&birth, &survival);
+        if seen.insert(rule.clone()) {
+            rules.push(rule);
+        }
+    }
+    rules
+}
+
+fn family_splits(options: &Options, rules: &[RuleCode]) -> Vec<&'static str> {
+    let mut splits = vec!["test"; rules.len()];
+    if options.automaton == "elementary" {
+        let others: Vec<u8> = (0..=255u8)
+            .filter(|code| !FAMOUS_ELEMENTARY.contains(code))
+            .collect();
+        let rule_splits = assign_splits(others.len(), options.seed);
+        for (split, rule) in splits.iter_mut().zip(rules) {
+            if let RuleCode::Elementary { code } = rule
+                && let Some(index) = others.iter().position(|other| other == code)
+            {
+                *split = rule_splits[index];
+            }
+        }
+        return splits;
+    }
+    let others: Vec<usize> = (0..rules.len()).filter(|&id| !rules[id].famous()).collect();
+    for (id, split) in others.iter().zip(assign_splits(others.len(), options.seed)) {
+        splits[*id] = split;
+    }
+    splits
+}
+
+fn export_rule_family(options: &Options, writer: &mut impl Write) -> Result<(), String> {
+    let elementary = options.automaton == "elementary";
+    let rules = family_rules(options);
+    let splits = family_splits(options, &rules);
+    let held_out: Vec<String> = if elementary {
+        FAMOUS_ELEMENTARY
+            .iter()
+            .map(|&code| RuleCode::Elementary { code }.name())
+            .collect()
+    } else {
+        FAMOUS_LIFE_LIKE
+            .iter()
+            .map(|(birth, survival)| RuleCode::life_like(birth, survival).name())
+            .collect()
+    };
+    write_json_line(
+        writer,
+        &json!({
+            "kind": "metadata",
+            "format_version": 1,
+            "task": "next_generation_any_rule",
+            "family": options.automaton,
+            "rule_bits": if elementary { 8 } else { 18 },
+            "simulator_version": env!("CARGO_PKG_VERSION"),
+            "rows": options.rows,
+            "columns": options.columns,
+            "simulations": options.simulations,
+            "steps": options.steps,
+            "pairs": options.simulations * options.steps,
+            "base_seed": options.seed,
+            "densities": WIDE_DENSITIES,
+            "held_out_rules": held_out,
+            "split_method": if elementary {
+                "rules: famous ones in test, the other 250 shuffled 70/15/15; every simulation of a rule in its split"
+            } else {
+                "one rule per simulation, all distinct: famous ones in test, the rest shuffled 70/15/15"
+            },
+            "split_counts": {
+                "train": splits.iter().filter(|&&split| split == "train").count(),
+                "validation": splits.iter().filter(|&&split| split == "validation").count(),
+                "test": splits.iter().filter(|&&split| split == "test").count(),
+            },
+        }),
+    )?;
+    for (id, (rule, split)) in rules.iter().zip(&splits).enumerate() {
+        let seed = options.seed + id as u64;
+        let density = WIDE_DENSITIES[if elementary { id / 256 } else { id } % WIDE_DENSITIES.len()];
+        let automaton = rule.automaton();
+        let initial = world_initializer::generate(
+            &automaton,
+            &binary_initialization(density),
+            options.rows,
+            options.columns,
+            seed,
+        )?;
+        let history = simulator::run(&automaton, &initial, options.steps, seed, true)?;
+        let generations: Vec<Vec<Vec<u8>>> = history
+            .iter()
+            .map(|generation| grid(&generation.world))
+            .collect();
+        write_json_line(
+            writer,
+            &json!({
+                "kind": "simulation",
+                "simulation_id": id,
+                "seed": seed,
+                "split": split,
+                "initial_density": density,
+                "rule": rule,
+                "rule_name": rule.name(),
+                "generations": generations,
+            }),
+        )?;
+    }
+    Ok(())
+}
+
+fn export_definition(
+    options: &Options,
+    source: &str,
+    writer: &mut impl Write,
+) -> Result<(), String> {
+    let value: serde_json::Value = serde_json::from_str(source).map_err(|e| e.to_string())?;
+    let value = value.get("automaton").cloned().unwrap_or(value);
+    let automaton: AutomatonDefinition =
+        serde_json::from_value(value).map_err(|error| error.to_string())?;
+    automaton.validate()?;
+    let table = match RuleTable::read(&automaton) {
+        Ok(table) => table,
+        Err(reason) => {
+            let rule = ValueRule::read(&automaton).map_err(|_| reason)?;
+            return export_values(options, &automaton, &rule, writer);
+        }
+    };
+    let splits = assign_splits(options.simulations, options.seed);
+    write_json_line(
+        writer,
+        &json!({
+            "kind": "metadata",
+            "format_version": 1,
+            "task": "next_generation_table",
+            "automaton": automaton,
+            "types": automaton.object_types.iter().map(|t| &t.name).collect::<Vec<_>>(),
+            "border": rule_table::border(&automaton)?,
+            "table": table,
+            "fingerprint": table.fingerprint(),
+            "simulator_version": env!("CARGO_PKG_VERSION"),
+            "rows": options.rows,
+            "columns": options.columns,
+            "simulations": options.simulations,
+            "steps": options.steps,
+            "pairs": options.simulations * options.steps,
+            "base_seed": options.seed,
+            "grids": "type indices (the automaton's types in order); each simulation mixes them in its own random proportions",
+            "split_method": "shuffle_simulation_ids_70_15_15",
+            "split_counts": {
+                "train": splits.iter().filter(|&&split| split == "train").count(),
+                "validation": splits.iter().filter(|&&split| split == "validation").count(),
+                "test": splits.iter().filter(|&&split| split == "test").count(),
+            },
+        }),
+    )?;
+    for (id, split) in splits.iter().enumerate() {
+        let seed = options.seed + id as u64;
+        let generations = networks::training_frames(
+            &automaton,
+            &table,
+            1,
+            options.steps,
+            (options.rows, options.columns),
+            seed,
+        )?
+        .pop()
+        .ok_or("No simulation")?;
+        write_json_line(
+            writer,
+            &json!({
+                "kind": "simulation",
+                "simulation_id": id,
+                "seed": seed,
+                "split": split,
+                "generations": generations,
+            }),
+        )?;
+    }
+    Ok(())
+}
+
+fn export_values(
+    options: &Options,
+    automaton: &AutomatonDefinition,
+    rule: &ValueRule,
+    writer: &mut impl Write,
+) -> Result<(), String> {
+    let splits = assign_splits(options.simulations, options.seed);
+    let object_type = &automaton.object_types[0];
+    let definition = &object_type.properties[&rule.property];
+    write_json_line(
+        writer,
+        &json!({
+            "kind": "metadata",
+            "format_version": 1,
+            "task": "next_generation_values",
+            "automaton": automaton,
+            "value_rule": rule,
+            "simulator_version": env!("CARGO_PKG_VERSION"),
+            "rows": options.rows,
+            "columns": options.columns,
+            "simulations": options.simulations,
+            "steps": options.steps,
+            "pairs": options.simulations * options.steps,
+            "base_seed": options.seed,
+            "grids": "the property's values; each simulation draws them up to its own random maximum (at most 20 grains)",
+            "split_method": "shuffle_simulation_ids_70_15_15",
+            "split_counts": {
+                "train": splits.iter().filter(|&&split| split == "train").count(),
+                "validation": splits.iter().filter(|&&split| split == "validation").count(),
+                "test": splits.iter().filter(|&&split| split == "test").count(),
+            },
+        }),
+    )?;
+    for (id, split) in splits.iter().enumerate() {
+        let seed = options.seed + id as u64;
+        let mut rng = ChaCha12Rng::seed_from_u64(seed);
+        let low = definition.min_value;
+        let high = match rule.family {
+            ValueFamily::Sandpile => definition
+                .max_value
+                .min(low + rng.random_range(3..=20) as f64),
+            ValueFamily::Diffusion => definition.max_value,
+        };
+        let grid: Vec<Vec<f64>> = (0..options.rows)
+            .map(|_| {
+                (0..options.columns)
+                    .map(|_| match rule.family {
+                        ValueFamily::Sandpile => (low + rng.random::<f64>() * (high - low + 1.0))
+                            .floor()
+                            .min(high),
+                        ValueFamily::Diffusion => low + rng.random::<f64>() * (high - low),
+                    })
+                    .collect()
+            })
+            .collect();
+        let initial = rule.world(object_type.id, &grid);
+        let history = simulator::run(automaton, &initial, options.steps, seed, true)?;
+        let generations = history
+            .iter()
+            .map(|generation| rule.values(&generation.world))
+            .collect::<Result<Vec<_>, _>>()?;
+        write_json_line(
+            writer,
+            &json!({
+                "kind": "simulation",
+                "simulation_id": id,
+                "seed": seed,
+                "split": split,
+                "generations": generations,
+            }),
+        )?;
+    }
+    Ok(())
+}
+
 fn export(options: &Options, writer: &mut impl Write) -> Result<(), String> {
     options.validate()?;
+    if let Some(path) = &options.definition {
+        let source =
+            fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        return export_definition(options, &source, writer);
+    }
     if options.automaton == "rule-30-center" {
         return export_center_column(options, writer);
+    }
+    if matches!(options.automaton.as_str(), "life-like" | "elementary") {
+        return export_rule_family(options, writer);
     }
     let diffusion = options.automaton == "diffusion";
     let definition = match options.automaton.as_str() {
@@ -597,6 +965,96 @@ mod tests {
         assert_eq!(&values[..14], &[1, 1, 0, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0, 1]);
     }
 
+    fn family_records(options: &Options) -> Vec<serde_json::Value> {
+        let mut output = Vec::new();
+        export(options, &mut output).unwrap();
+        String::from_utf8(output)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    fn rule_of(record: &serde_json::Value) -> RuleCode {
+        let counts =
+            |key: &str| -> Vec<u8> { serde_json::from_value(record["rule"][key].clone()).unwrap() };
+        match record["rule"]["family"].as_str().unwrap() {
+            "life-like" => RuleCode::life_like(&counts("birth"), &counts("survival")),
+            _ => RuleCode::Elementary {
+                code: record["rule"]["code"].as_u64().unwrap() as u8,
+            },
+        }
+    }
+
+    #[test]
+    fn life_like_rules_are_distinct_and_famous_ones_only_in_test() {
+        let options = Options {
+            automaton: "life-like".to_owned(),
+            simulations: 200,
+            steps: 2,
+            rows: 6,
+            columns: 7,
+            ..Options::default()
+        };
+        let records = family_records(&options);
+        assert_eq!(records[0]["rule_bits"], 18);
+        assert_eq!(records[0]["held_out_rules"][0], "B3/S23");
+        let mut rules = std::collections::HashMap::new();
+        for record in &records[1..] {
+            let rule = rule_of(record);
+            assert_eq!(record["rule_name"], rule.name());
+            if rule.famous() {
+                assert_eq!(record["split"], "test");
+            } else {
+                assert!(rules.insert(rule.clone(), ()).is_none(), "{}", rule.name());
+            }
+            let frames: Vec<Vec<Vec<u8>>> =
+                serde_json::from_value(record["generations"].clone()).unwrap();
+            for pair in frames.windows(2) {
+                assert_eq!(pair[1], rule.next(&pair[0]));
+            }
+        }
+        assert_eq!(rules.len(), 200 - 8 * FAMOUS_REPEATS);
+    }
+
+    #[test]
+    fn elementary_rules_keep_each_rule_in_one_split() {
+        let options = Options {
+            automaton: "elementary".to_owned(),
+            simulations: 512,
+            steps: 3,
+            rows: 1,
+            columns: 12,
+            ..Options::default()
+        };
+        let records = family_records(&options);
+        let mut split_of = std::collections::HashMap::new();
+        for record in &records[1..] {
+            let rule = rule_of(record);
+            let split = record["split"].as_str().unwrap().to_owned();
+            assert_eq!(
+                split_of.entry(rule.clone()).or_insert(split.clone()),
+                &split
+            );
+            if rule.famous() {
+                assert_eq!(split, "test");
+            }
+            let frames: Vec<Vec<Vec<u8>>> =
+                serde_json::from_value(record["generations"].clone()).unwrap();
+            for pair in frames.windows(2) {
+                assert_eq!(pair[1], rule.next(&pair[0]));
+            }
+        }
+        assert_eq!(split_of.len(), 256);
+        assert_eq!(
+            split_of.values().filter(|split| *split == "train").count(),
+            175
+        );
+        let mut wrong = options;
+        wrong.simulations = 300;
+        assert!(wrong.validate().is_err());
+    }
+
     #[test]
     fn invalid_budgets_and_seed_overflow_are_rejected() {
         let mut options = Options::default();
@@ -610,5 +1068,95 @@ mod tests {
         options.seed = 42;
         options.rows = usize::MAX;
         assert!(options.validate().is_err());
+    }
+
+    #[test]
+    fn any_definition_exports_its_table_and_generations_that_follow_it() {
+        let options = Options {
+            automaton: "rule-30".to_owned(),
+            definition: Some(PathBuf::from("rule-30.json")),
+            simulations: 10,
+            steps: 4,
+            rows: 3,
+            columns: 12,
+            ..Options::default()
+        };
+        let mut output = Vec::new();
+        export_definition(
+            &options,
+            include_str!("../../examples/rule-30.json"),
+            &mut output,
+        )
+        .unwrap();
+        let text = String::from_utf8(output).unwrap();
+        let records: Vec<serde_json::Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(records.len(), 11);
+        assert_eq!(records[0]["task"], "next_generation_table");
+        assert_eq!(records[0]["border"], 0);
+        let table: Vec<u8> = serde_json::from_value(records[0]["table"]["next"].clone()).unwrap();
+        assert_eq!(table.len(), 8);
+        let rule =
+            RuleTable::read(&serde_json::from_value(records[0]["automaton"].clone()).unwrap())
+                .unwrap();
+        assert_eq!(records[0]["fingerprint"], rule.fingerprint());
+        for record in &records[1..] {
+            let frames: Vec<Vec<Vec<u8>>> =
+                serde_json::from_value(record["generations"].clone()).unwrap();
+            assert_eq!(
+                (frames.len(), frames[0].len(), frames[0][0].len()),
+                (5, 3, 12)
+            );
+            for pair in frames.windows(2) {
+                assert_eq!(pair[1], rule.step(&pair[0], Some(0), |_| true));
+            }
+        }
+        let mut wrong = options;
+        wrong.rows = usize::MAX;
+        assert!(wrong.validate().is_err());
+        wrong.rows = 10_000;
+        assert!(wrong.validate().is_err());
+    }
+
+    #[test]
+    fn a_rule_on_numbers_exports_its_values() {
+        let options = Options {
+            automaton: "diffusion".to_owned(),
+            definition: Some(PathBuf::from("diffusion.json")),
+            simulations: 10,
+            steps: 2,
+            rows: 4,
+            columns: 5,
+            ..Options::default()
+        };
+        let mut output = Vec::new();
+        export_definition(
+            &options,
+            include_str!("../../examples/diffusion.json"),
+            &mut output,
+        )
+        .unwrap();
+        let text = String::from_utf8(output).unwrap();
+        let records: Vec<serde_json::Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(records[0]["task"], "next_generation_values");
+        assert_eq!(records[0]["value_rule"]["family"], "diffusion");
+        let rule: ValueRule =
+            ValueRule::read(&serde_json::from_value(records[0]["automaton"].clone()).unwrap())
+                .unwrap();
+        for record in &records[1..] {
+            let frames: Vec<Vec<Vec<f64>>> =
+                serde_json::from_value(record["generations"].clone()).unwrap();
+            for pair in frames.windows(2) {
+                let expected = rule.next(&pair[0]);
+                for (a, e) in pair[1].iter().flatten().zip(expected.iter().flatten()) {
+                    assert!((a - e).abs() < 1e-9);
+                }
+            }
+        }
     }
 }
