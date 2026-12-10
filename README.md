@@ -6,7 +6,7 @@ Proiect CelLab: descrierea unui automat în cuvinte → validare → generarea l
 Angular, Rust/Axum, SQLite și un serviciu Python local. Motorul este comun pentru
 celule discrete, proprietăți numerice, reguli probabilistice și agenți mobili.
 Parserul nu apelează agenți conversaționali. Modelele NN L11 sunt modele dedicate
-predicției generațiilor; pagina „Experimente NN” prezintă datele și rezultatele lor.
+predicției generațiilor; datele, experimentele și rapoartele lor sunt în `experiments/`.
 
 ## Instalare și pornire
 
@@ -38,7 +38,8 @@ Terminal 2 — Python, parserul fără biblioteci suplimentare:
 python ai-service/app.py
 ```
 
-Pentru a putea bifa comparația NN, folosește în locul comenzii de mai sus:
+Pentru rețelele neuronale afișate lângă simulator (și pentru antrenarea unora noi),
+folosește în locul comenzii de mai sus:
 
 ```powershell
 python -m venv experiments/.venv
@@ -48,7 +49,7 @@ python -m venv experiments/.venv
 
 Arhiva finală include modelele antrenate și datele; nu trebuie reantrenate pentru
 demonstrație. Dacă rulezi doar sursele din Git și lipsesc modelele, urmează
-`experiments/README.md`. Lipsa modelelor nu împiedică simularea sau analiza exactă.
+`experiments/README.md`. Lipsa modelelor nu împiedică simularea sau întrebările.
 
 Terminal 3 — interfață:
 
@@ -70,36 +71,55 @@ adresa serviciului Python în backend. Baza reală și `.env` nu sunt în arhiv�
 ## Utilizare
 
 1. Din listă, deschide „Simulare nouă”. Introdu descrierea și apasă „Interpretează”,
-   sau alege una dintre cele 10 „Descrieri gata de folosit” (Game of Life, Brian's
-   Brain, Rule 30, automat ciclic, incendiu, SIR, vot, cristal, Sandpile, difuzie):
-   textul este completat și interpretat cu un click, apoi poate fi editat.
+   sau alege una dintre cele 12 „Descrieri gata de folosit” (Game of Life, HighLife,
+   model de vot, Rule 30, Rule 110, Brian's Brain, automat ciclic, cristal, Sandpile,
+   difuzie, incendiu, SIR): textul este completat și interpretat cu un click, apoi poate
+   fi editat. Sub fiecare nume scrie rețeaua neuronală care o urmează.
 2. Verifică tipurile, regulile în ordinea aplicării și inițializarea afișată.
-   Rezolvă clarificările prin editarea descrierii. Cinci exemple JSON (inclusiv
-   Rule 30) sunt disponibile separat pentru testare, fără editor de reguli în interfață.
+   Rezolvă clarificările prin editarea descrierii. Rândul „Rețea neuronală” are un
+   selector cu rețelele din catalog care urmează regula (prima e aleasă; celelalte apar
+   dezactivate, cu motivul), iar simularea se compară apoi cu rețeaua aleasă. Dacă nu se
+   potrivește niciuna, apare motivul. „Antrenează o rețea nouă” (sau „Antrenează rețeaua”,
+   când nu există niciuna) învață regula din generațiile simulatorului (400 de simulări,
+   apoi cel mult 40 de epoci pe procesor, apoi verificarea pe toate vecinătățile); rețeaua
+   nouă e aleasă când e gata, dar poți porni simularea fără să aștepți.
 3. Alege seed-ul, dimensiunile pentru o lume aleatorie și dacă păstrezi generațiile
    intermediare. O lume explicită preia dimensiunea matricei descrise. „Validează”
    verifică configurația; „Pornește” salvează generația 0.
-4. Folosește „Înainte” sau numărul de pași și „Calculează pașii”. Pașii se salvează
-   succesiv; oprirea permite cererii curente să se încheie. Nu există limită
-   cumulativă de 1000 de generații pentru continuare. Cu istoric, până la trei
+4. „›” calculează și salvează generația următoare; „▶ Redă” parcurge generațiile
+   (lent / normal / rapid) și continuă calculul când se termină istoricul. Nu există
+   limită cumulativă de 1000 de generații pentru continuare. Cu istoric, până la trei
    generații se pregătesc în fundal. Numărul calculat poate depăși cadrul afișat.
-5. Selectează generații salvate, inspectează celule/agenți. „▶ Redă” parcurge
-   generațiile (lent / normal / rapid) și calculează pașii următori când se termină
-   istoricul. „Evoluția pe generații” arată numărul fiecărui tip; un click deschide
-   generația. Pentru lumi de un singur rând (Rule 30) apare diagrama spațiu-timp.
-   Pentru difuzie, alege `temperature` din selectorul de culoare; intensitatea
-   folosește limitele declarate.
-6. La „Întrebări despre simulare”, N se măsoară de la **starea inițială**. Alege
-   tipul X (implicit primul tip după fundal, de exemplu `alive`) și opțional un
-   tipar, de exemplu `0 1 / 1 0`, sau configurația completă
-   afișată în grilă. Analiza nu modifică rularea.
-   „Vezi starea la N” afișează o previzualizare; revino la simularea salvată pentru pași.
-
-7. „Experimente NN” prezintă dataseturile și rezultatele pe tab-uri: pasul următor
-   (cu evoluția autonomă NN vs Rust redată pas cu pas), saltul peste k pași,
-   întrebările din starea inițială și Rule 30. Lumile de test se pot deschide în
-   simulator, unde analizorul exact răspunde live. Datele vin din
-   `frontend/public/experiments/summary.json` (vezi `experiments/README.md`).
+5. Selectează generații salvate și inspectează celule/agenți cu un click în grilă.
+   Pentru lumi de un singur rând (Rule 30) apare diagrama spațiu-timp. Pentru difuzie,
+   alege `temperature` din selectorul de culoare; intensitatea folosește limitele
+   declarate. „Configurația” deschide JSON-ul salvat al rulării.
+6. Când o rețea din catalog se potrivește regulii, pagina simulării arată grilele
+   **Simulatorul**, **Rețeaua neuronală** și **Diferențe**, iar deasupra regula așa cum
+   o primește rețeaua (de exemplu `B3/S23 → 000100000 001100000`). Selectorul „Rețeaua
+   neuronală” listează rețelele care se potrivesc (prima e aleasă) și, dezactivate, pe
+   celelalte cu motivul. Rețeaua pornește din generația 0 și apoi folosește doar
+   propriile predicții; celulele prezise greșit sunt încercuite cu roșu. „Adaugă
+   generații” calculează încă N generații, iar rețeaua le preia pe măsură ce apar.
+   Comparația depinde de regulă:
+   - fără probabilități, **celulă cu celulă**, cu graficul celulelor ocupate și al
+     celor diferite (pe un rând, și diagrama spațiu-timp a rețelei);
+   - cu probabilități (incendiu, SIR), rețeaua trage la sorți cu șansele învățate, deci
+     celulele diferă; se compară **proporția fiecărui tip** pe generații, în grafice
+     și într-un tabel;
+   - pe valori (Sandpile, difuzie), grilele sunt hărți de culoare ale proprietății, iar
+     diferențele sunt celulele care se abat cu peste 0,5 boabe, respectiv 0,05.
+   Când nu se potrivește nicio rețea, pagina arată o singură grilă, motivul și, dacă
+   regula se poate învăța, linkul „Antrenează o rețea nouă pentru această regulă”.
+7. „Întrebări” deschide un dialog cu cinci taburi: starea la generația N (cu rețeaua
+   alături, dacă simularea are deja generația N), stabilizarea, apariția unei configurații desenate pe o grilă
+   3 × 3, numărul de celule de un tip la generația N și ciclul. N se măsoară de la
+   **starea inițială**; stabilizarea, configurația și ciclul se caută până la generația
+   1000. Răspunsurile se recalculează la fiecare modificare și nu schimbă rularea.
+8. „Rețele neuronale” (în meniu) este catalogul: cele 10 rețele pre-antrenate (pentru
+   ce reguli, parametri, cum se compară, pe ce au fost verificate, descrierile gata care
+   le folosesc) și cele „Antrenate de tine”, care se pot șterge. De aici se poate
+   antrena o rețea și pentru o descriere nouă.
 
 Fără istoric se păstrează doar starea curentă și checkpoint-ul; starea inițială
 rămâne în configurație. Analiza o poate reface folosind seed-ul, chiar fără cadre
@@ -245,8 +265,8 @@ pasul invalid nu se salvează. Valorile nu sunt corectate automat.
 
 Tiparele nu includ proprietăți/agenți și nu traversează marginea grilei. Căutarea
 unei configurații complete compară exact toate datele, inclusiv ordinea agenților,
-fără toleranță numerică. În GUI bifează „Caută configurația completă afișată acum”;
-prin API trimite `target_world` în loc de `pattern`. Absența
+fără toleranță numerică. Interfața caută tipare;
+pentru o lume completă trimite prin API `target_world` în loc de `pattern`. Absența
 este dovedită pentru tot viitorul numai dacă un ciclu determinist închide evoluția
 fără tipar. Altfel: „nu a fost găsit până la N”. Lipsa unei dovezi în intervalul
 verificat nu înseamnă „nu există ciclu/stabilizare”.
@@ -257,9 +277,33 @@ este conservator. Egalitatea lumilor include celulele, proprietățile, agenții
 pozițiile și ID-urile, cu egalitate exactă. Convergența difuziei nu implică
 atingerea unei stări exact identice în N pași.
 
-Opțional, NN-ul L11 prezice autonom până la N≤50 și se compară cu motorul exact:
-diferențe de tipuri GoL, eroare medie absolută pentru temperatura difuziei.
-Predicția este o estimare, fără rol în dovezile de stabilizare sau cicluri.
+### Rețelele neuronale
+
+Backend-ul nu citește numele automatului și nici descrierea: află regula **rulând
+simulatorul** pe fiecare vecinătate (tipul celulei și al vecinilor), ceea ce dă tabelul
+regulii, cu următorul tip și șansa lui. După tabel alege rețeaua:
+
+- **Universală B/S** (2 tipuri, Moore) și **Universală elementară** (2 tipuri, vecinii din
+  stânga și din dreapta) primesc grila și regula ca biți: 18 pentru naștere și
+  supraviețuire cu 0–8 vecini, 8 pentru codul Wolfram. Sunt exacte pe toate cele 262.144
+  de reguli B/S și pe toate cele 256 de reguli elementare (`experiments/results/universal/`).
+- **Dedicatele** (Brian's Brain, automat ciclic, cristal, incendiu, SIR) au învățat câte
+  o regulă; aplicația le găsește după amprenta tabelului, deci aceeași regulă scrisă cu
+  alte cuvinte sau alte nume de tipuri primește aceeași rețea. Cele fără probabilități
+  sunt exacte pe toate vecinătățile; cele cu probabilități dau șansele la cel mult 0,05.
+- **Pe valori**: Sandpile (o proprietate întreagă, grămada de nisip) și regresia L11 a
+  difuziei (o proprietate reală, media cu cei 4 vecini). Backend-ul recunoaște regula
+  rulând simulatorul pe lumi aleatoare.
+- **Antrenate de tine**: backend-ul generează datele cu simulatorul (400 de simulări de
+  10 pași), serviciul Python antrenează rețeaua în fundal (o antrenare odată) și o
+  salvează în `ai-service/trained/` (sau în `MORPHIX_TRAINED_DIR`). Se poate antrena orice
+  regulă cu tabel de cel mult 300.000 de vecinătăți și 8 tipuri; agenții nu pot fi
+  învățați.
+
+Rețelele rămân o comparație, fără rol în dovezile de stabilizare sau cicluri, și urmează
+cel mult 1000 de generații (mai puține pentru grile peste 1000 de celule: celule ×
+generații ≤ 1.000.000). Prin API, `compare_prediction` compară și regresia difuziei
+(eroare medie absolută a temperaturii).
 
 ## Structură și verificare
 
@@ -272,14 +316,24 @@ Predicția este o estimare, fără rol în dovezile de stabilizare sau cicluri.
 | backend/src/analysis.rs | Replay și răspunsuri exacte, fără modificarea DB. |
 | backend/src/api.rs | Validarea cererilor și endpoint-uri HTTP. |
 | ai-service | Parser controlat, inferență NN locală opțională. |
-| frontend/src/app/simulations | Lista, crearea, vizualizarea, redarea și analiza. |
-| frontend/src/app/experiments | Pagina „Experimente NN”, din `public/experiments/summary.json`. |
-| frontend/src/app/shared | Grafic SVG cu tooltip și grilă binară mică, folosite de ambele pagini. |
+| frontend/src/app/simulations | Lista, crearea, vizualizarea, redarea, comparația cu rețeaua și întrebările. |
+| frontend/src/app/networks | Catalogul rețelelor și antrenarea uneia noi. |
 | experiments | Dataseturi din motor, antrenare, evaluare, rezultate, conversații. |
 | scripts/package_final.py | Împachetarea proiectului și verificarea manifestului SHA-256. |
 
 API nou: `POST /simulations/{id}/analyze` primește
 `{"generation":50,"type_id":1,"pattern":[[0,1]],"compare_prediction":false}`.
+`GET /simulations/{id}/network?from=K&model=ID` întoarce, pentru generațiile K…ultima
+calculată (K implicit 0), grila simulatorului, grila rețelei și numărul de celule
+diferite (la rețelele pe valori, și valorile cu eroarea medie și maximă), plus rețeaua
+aleasă (`model` sau prima care se potrivește), `comparison` (`cells`, `proportions`,
+`values`), `rule`, `rule_bits`, lista `networks` cu motivele și `max_generation`.
+Dacă nu se potrivește nicio rețea, răspunsul are `available: false` și motivul; 422 dacă
+`model` nu se potrivește, 503 dacă serviciul Python nu răspunde.
+Catalogul: `GET /networks`, `POST /networks/match` (`{"automaton": …}`: ce rețea primește
+o regulă), `POST /networks/train` (și pentru o regulă care are deja rețele),
+`GET`/`DELETE /networks/jobs/{id}` (progresul, anularea), `DELETE /networks/{id}` (doar
+rețelele antrenate în aplicație).
 Contractele simulatorului sunt în `backend/README.md`.
 
 Limite: JSON 256 KiB, 64 reguli, 32 offseturi, 512 noduri, adâncime 16;
@@ -301,15 +355,42 @@ cd ..
 ./experiments/.venv/Scripts/python.exe -m unittest discover -s experiments -v
 ```
 
-Scenariu de prezentare: GoL → interpretează → seed aleatoriu → pornește → 20 pași →
-analizează N=20, tip alive, tipar `1 1 / 1 1` → afișează N → redeschide din listă.
+Scenariu de prezentare: GoL → interpretează → seed aleatoriu → pornește → „▶ Redă” →
+„Întrebări”: starea la N=20, stabilizarea, configurația (glider-ul implicit),
+celulele `alive` la N=20 și ciclul → redeschide din listă.
 Repetă cu difuzie (culoare după temperatură), agenți mobili și Brian's Brain.
 Rule 30: „Descrieri gata de folosit” → Rule 30 → pornește → „▶ Redă”; diagrama
-spațiu-timp desenează triunghiul. Apoi „Experimente NN”: datele, evoluția NN vs
-Rust, saltul peste k pași, întrebările (deschide o lume de test în simulator și
-analizează N=100) și coloana centrală Rule 30.
+spațiu-timp desenează triunghiul. Pentru NN, vezi „Demonstrația livrabilului 3”.
 Pentru un ciclu evident: GoL cu matrice `gol gol gol gol gol / gol gol gol gol gol /
 gol viu viu viu gol / gol gol gol gol gol / gol gol gol gol gol`, N=8: perioadă 2.
+
+## Demonstrația livrabilului 3
+
+Livrabilul 3 cere un dataset de generații și un experiment NN pe el.
+
+1. **Datasetul**: `backend/src/bin/export_dataset.rs` rulează simulatorul Rust și scrie
+   perechile (generația t, generația t+1); `experiments/README.md` descrie fișierele.
+2. **Experimentul**: `experiments/train.py` antrenează CNN-ul de 1.409 parametri pentru
+   Game of Life; rezultatele (100% pe test, 0 celule greșite în 50 de pași autonomi)
+   sunt în `experiments/results/game-of-life/`.
+3. **Rețeaua universală**: `export_dataset --automaton life-like` dă fiecărei simulări
+   altă regulă (10.000 de reguli), iar `experiments/universal.py` antrenează o rețea
+   care primește regula ca intrare. Game of Life, HighLife, Rule 30, Rule 110 și
+   celelalte reguli cunoscute apar doar în test. Rețeaua e exactă pe toate cele 262.144
+   de reguli B/S și pe toate cele 256 de reguli elementare
+   (`experiments/results/universal/report.md`).
+4. **Rețelele dedicate**: `experiments/dedicated.py` exportă cu
+   `export_dataset --definition` generațiile fiecărei reguli din descrierile gata
+   (Brian's Brain, automat ciclic, cristal, Sandpile, incendiu, SIR) și antrenează câte o
+   rețea numai pe ele (`experiments/results/networks/*/report.md`).
+5. **În aplicație**: pornește serviciul Python cu PyTorch, creează o simulare din
+   descrierile gata și apasă „Redă” sau „Adaugă generații”. Rețeaua și simulatorul
+   pornesc din aceeași lume inițială, iar graficul arată pe fiecare generație câte celule
+   diferă (0 pe simulările încercate fără probabilități). Pentru o regulă nouă, „Simulare
+   nouă” oferă „Antrenează rețeaua”; catalogul complet e în „Rețele neuronale”.
+   La „Întrebări”, tabul „Starea” compară cele două la orice generație calculată.
+
+Limbajul descrierilor din „Simulare nouă” este începutul livrabilului 4.
 
 ## Livrabile și predare
 
@@ -319,7 +400,9 @@ gol viu viu viu gol / gol gol gol gol gol / gol gol gol gol gol`, N=8: perioadă
 difuziei, cu baseline-uri și evaluări autonome. Pe branch-ul final se adaugă trei
 dataseturi: 12000 lumi GoL cu răspunsurile exacte la cele 5 întrebări (N = 100),
 2000 simulări Rule 30 și coloana centrală Rule 30 (10001 biți), cu experimentele
-„întrebări din starea inițială” și „salt peste k pași”. Vezi `experiments/README.md`
+„întrebări din starea inițială” și „salt peste k pași”, plus două dataseturi cu câte
+o regulă pe simulare (10.000 de reguli B/S și cele 256 de reguli elementare) pentru
+rețeaua universală. Vezi `experiments/README.md`
 și rapoartele din `experiments/results/`. Rezultatele descriu datele evaluate și
 nu garantează precizia pe orice lume nouă.
 
